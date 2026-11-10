@@ -1,0 +1,11 @@
+# Build products of the embedded-DTB shim (see README, "Building")
+arch/arm64/kernel/y700-dtb.dtb
+
+# Nothing binary belongs in this repository
+*.img
+*.dtb
+*.dtbo
+*.o
+*.ko
+*.bin
+firmware/

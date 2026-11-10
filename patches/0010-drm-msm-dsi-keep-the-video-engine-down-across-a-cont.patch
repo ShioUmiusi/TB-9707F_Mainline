@@ -1,0 +1,42 @@
+From c04edf4587d16ee4cf02b22fdebeb31aa37450c3 Mon Sep 17 00:00:00 2001
+From: Y700 mainline bring-up <y700@localhost>
+Date: Sat, 7 Nov 2026 05:29:32 +0800
+Subject: [PATCH 10/13] drm/msm/dsi: keep the video engine down across a
+ controller reset
+
+dsi_sw_reset() reads DSI_CTRL, toggles the reset, then writes the value it
+read straight back. When Linux takes over a display the bootloader already
+started, that value has VID_MODE_EN set, so the write immediately restarts
+the video stream the reset was meant to stop, and the command engine stays
+blocked behind it.
+
+Re-enable the controller with VID_MODE_EN cleared; dsi_op_mode_config()
+starts the video path later, when the caller actually asks for it.
+
+Signed-off-by: Y700 mainline bring-up <y700@localhost>
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 23aecf4..f734bf9 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -1160,7 +1160,16 @@ static void dsi_sw_reset(struct msm_dsi_host *msm_host)
+ 	wmb(); /* controller out of reset */
+ 
+ 	if (ctrl & DSI_CTRL_ENABLE) {
+-		dsi_write(msm_host, REG_DSI_CTRL, ctrl);
++		/*
++		 * Re-enable the controller, but do not restore the video
++		 * engine. The value read above can come from the bootloader,
++		 * which leaves ENABLE|VID_MODE_EN|CMD_MODE_EN|LANE0/1/2 set;
++		 * writing it back restarts the video stream this reset was
++		 * supposed to stop, and the command engine stays blocked. The
++		 * video path is started later by dsi_op_mode_config().
++		 */
++		dsi_write(msm_host, REG_DSI_CTRL,
++			  ctrl & ~DSI_CTRL_VID_MODE_EN);
+ 		wmb();	/* make sure dsi controller enabled again */
+ 	}
+ }
