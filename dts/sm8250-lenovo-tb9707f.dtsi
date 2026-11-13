@@ -1050,6 +1050,48 @@
 		drive-strength = <2>;
 		bias-pull-up;
 	};
+
+	/*
+	 * SD card slot pins.
+	 *
+	 * Vendor DT defines these in its own pinctrl node (symbols
+	 * sdc2_clk_on / sdc2_cmd_on / sdc2_data_on and their _off twins);
+	 * upstream sm8250.dtsi only ships the sleep state, so the active
+	 * state has to live in the board file. The three pin *groups* are
+	 * SDC pingroups in pinctrl-sm8250.c (sdc2_clk=181, sdc2_cmd=182,
+	 * sdc2_data=183, all in the 0xb7000 register block), and are
+	 * addressed by name, not by gpio number.
+	 *
+	 * Values are the vendor's: clk 16 mA / bias-disable, cmd and data
+	 * 16 mA / bias-pull-up.
+	 */
+	sdc2_default_state: sdc2-default-state {
+		clk-pins {
+			pins = "sdc2_clk";
+			bias-disable;
+			drive-strength = <16>;
+		};
+
+		cmd-pins {
+			pins = "sdc2_cmd";
+			bias-pull-up;
+			drive-strength = <16>;
+		};
+
+		data-pins {
+			pins = "sdc2_data";
+			bias-pull-up;
+			drive-strength = <16>;
+		};
+	};
+
+	/* vendor storage_cd: tlmm 77 as gpio, pull-up, 2 mA */
+	sdc2_card_det_n: sdc2-card-det-n-state {
+		pins = "gpio77";
+		function = "gpio";
+		bias-pull-up;
+		drive-strength = <2>;
+	};
 };
 
 &spi14 {
@@ -1243,3 +1285,42 @@
 	};
 };
 
+
+/*
+ * microSD slot on SDC2.
+ *
+ * Vendor DTBO fragment@87 declares the node as:
+ *   vdd-supply       -> pm8150a_l9  (labelled vreg_l9c_2p9 here)
+ *                       qcom,vdd-voltage-level    = <0x2d0370 0x2d2a80>
+ *                       qcom,vdd-current-level    = <0xc8 0xc3500>
+ *   vdd-io-supply    -> pm8150a_l6  (labelled vreg_l6c_2p9 here)
+ *                       qcom,vdd-io-voltage-level = <0x1b9680 0x2d2a80>
+ *                       qcom,vdd-io-current-level = <0xc8 0x55f0>
+ *   pinctrl-names    = "active", "sleep"     (four entries each: the three
+ *                       SDC pin groups plus the card-detect line)
+ *   cd-gpios         = <&tlmm 0x4d 0x1>     -> tlmm 77, GPIO_ACTIVE_LOW
+ *   status           = "ok"
+ *
+ * The qcom,*-voltage-level / -current-level pairs are vendor clock-scaling
+ * hints read by the downstream sdhci-msm; mainline derives the same numbers
+ * from mmc->ios, so they are dropped. Everything else is kept 1:1.
+ *
+ * sdhci-msm calls pinctrl_pm_select_default_state() / _sleep_state(), so the
+ * state names must be exactly "default" and "sleep"; the vendor's "active"
+ * would be ignored.
+ */
+&sdhc_2 {
+	status = "okay";
+
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc2_default_state>, <&sdc2_card_det_n>;
+	pinctrl-1 = <&sdc2_sleep_state>, <&sdc2_card_det_n>;
+
+	vmmc-supply = <&vreg_l9c_2p9>;
+	vqmmc-supply = <&vreg_l6c_2p9>;
+
+	cd-gpios = <&tlmm 77 GPIO_ACTIVE_LOW>;
+	bus-width = <4>;
+	no-sdio;
+	no-mmc;
+};
