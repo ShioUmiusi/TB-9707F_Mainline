@@ -1,7 +1,7 @@
 From 85a6b68a2f776cd70aecd5a4b9c06ccff90d43eb Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 09/13] drm/msm/dsi: start video mode after the panel has been
+Subject: [PATCH 9/18] drm/msm/dsi: start video mode after the panel has been
  initialised
 
 The DSI bridge starts video mode in atomic_pre_enable(), which runs before

@@ -1,7 +1,7 @@
 From c04edf4587d16ee4cf02b22fdebeb31aa37450c3 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 10/13] drm/msm/dsi: keep the video engine down across a
+Subject: [PATCH 10/18] drm/msm/dsi: keep the video engine down across a
  controller reset
 
 dsi_sw_reset() reads DSI_CTRL, toggles the reset, then writes the value it

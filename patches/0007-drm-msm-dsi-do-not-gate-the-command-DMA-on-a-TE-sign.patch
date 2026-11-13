@@ -1,7 +1,7 @@
 From aca8ac8286ee37d3d23b1697b325e58d704feb51 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 07/13] drm/msm/dsi: do not gate the command DMA on a TE signal
+Subject: [PATCH 7/18] drm/msm/dsi: do not gate the command DMA on a TE signal
  nobody provides
 
 dsi_ctrl_enable() sets DSI_TRIG_CTRL_TE unconditionally and, on 6G v1.2+,

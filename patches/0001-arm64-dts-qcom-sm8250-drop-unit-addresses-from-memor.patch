@@ -1,7 +1,7 @@
 From 4d89ad110eff2c63d61d566217d52a17ca2d63a5 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:31 +0800
-Subject: [PATCH 01/13] arm64: dts: qcom: sm8250: drop unit addresses from
+Subject: [PATCH 1/18] arm64: dts: qcom: sm8250: drop unit addresses from
  memory and soc
 
 The Lenovo Legion Y700 (TB-9707F) bootloader rewrites the /memory node in

@@ -1,7 +1,7 @@
 From 91eed644e7f840148ba55174e88a20a12579262e Mon Sep 17 00:00:00 2001
 From: y700 <y700@localhost>
 Date: Tue, 10 Nov 2026 09:38:27 +0800
-Subject: [PATCH 15/17] tty: serial: add an early console for the Lenovo Y700
+Subject: [PATCH 15/18] tty: serial: add an early console for the Lenovo Y700
 
 The bootloader leaves a 1600x2560 32bpp splash buffer at 0x9c000000 and
 the panel is already scanning out of it when the kernel starts. Nothing

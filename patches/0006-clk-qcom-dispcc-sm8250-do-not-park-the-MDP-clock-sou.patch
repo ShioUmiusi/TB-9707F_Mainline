@@ -1,7 +1,7 @@
 From f889eb6dbe32ce8635ad5c1b943c033c5dc2e127 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 06/13] clk: qcom: dispcc-sm8250: do not park the MDP clock
+Subject: [PATCH 6/18] clk: qcom: dispcc-sm8250: do not park the MDP clock
  source at init
 
 clk_rcg2_shared_ops parks a clock in its init callback by switching the

@@ -1,7 +1,7 @@
 From 129dbfd2ef5cb6e2e37a7aef4121f5b1237af07d Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 03/17] arm64: dts: qcom: build the Lenovo Y700 device tree
+Subject: [PATCH 3/18] arm64: dts: qcom: build the Lenovo Y700 device tree
 
 The Legion Y700 Gen1 is an SM8250-AC (kona v2.1) tablet with 8 GiB of RAM,
 a Novatek NT36523 panel driven over two 3-lane DSI links in C-PHY mode, and

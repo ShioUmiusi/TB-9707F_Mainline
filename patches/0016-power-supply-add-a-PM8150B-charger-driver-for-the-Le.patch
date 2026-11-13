@@ -1,7 +1,7 @@
 From 1b6e1bf601241caf812871b96108ed5e993214ca Mon Sep 17 00:00:00 2001
 From: y700 <y700@localhost>
 Date: Tue, 10 Nov 2026 22:20:06 +0800
-Subject: [PATCH 16/17] power: supply: add a PM8150B charger driver for the
+Subject: [PATCH 16/18] power: supply: add a PM8150B charger driver for the
  Lenovo Y700
 
 The fuel gauge (bq27z561 on i2c@884000) already reports capacity, but the

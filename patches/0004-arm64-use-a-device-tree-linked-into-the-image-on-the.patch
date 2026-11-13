@@ -1,7 +1,7 @@
 From 0d03fa4cff277ec506faf1d0f9b2bfc87ff3754b Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 04/13] arm64: use a device tree linked into the image on the
+Subject: [PATCH 4/18] arm64: use a device tree linked into the image on the
  Lenovo Y700
 
 The Y700 bootloader validates the device tree it is given and refuses to boot

@@ -1,7 +1,7 @@
 From e13ca0daff1bedc2d43db353817b1501081732a4 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 11/13] drm/panel: novatek-nt36523: match the documented reset
+Subject: [PATCH 11/18] drm/panel: novatek-nt36523: match the documented reset
  sequence
 
 nt36523_reset() drives two reset pulses (assert, release, assert, release) and

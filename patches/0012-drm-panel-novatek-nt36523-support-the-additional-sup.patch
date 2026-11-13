@@ -1,7 +1,7 @@
 From 19ae4d94a8db3cc6f20c3899e957a97f7f656c19 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 12/13] drm/panel: novatek-nt36523: support the additional
+Subject: [PATCH 12/18] drm/panel: novatek-nt36523: support the additional
  supply rails
 
 Panels in this family are not all powered from vddio alone. The vendor

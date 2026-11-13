@@ -1,7 +1,7 @@
 From 16986791d8600df8a9f346a964512cac1bcf4454 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 08/13] drm/msm/dsi: trigger read commands on the link that
+Subject: [PATCH 8/18] drm/msm/dsi: trigger read commands on the link that
  issued them
 
 msm_dsi_manager_cmd_xfer_trigger() refuses to start a transfer on DSI_0

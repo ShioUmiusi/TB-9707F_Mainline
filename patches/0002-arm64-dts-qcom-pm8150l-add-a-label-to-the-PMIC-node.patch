@@ -1,7 +1,7 @@
 From bc1090f0bb407b5f3b6d689a487d99a70fbb8965 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 02/13] arm64: dts: qcom: pm8150l: add a label to the PMIC node
+Subject: [PATCH 2/18] arm64: dts: qcom: pm8150l: add a label to the PMIC node
 
 Board DTs need to reference the PM8150L to describe the LAB/IBB regulators
 that supply panel bias. Without a label the only way in is the full path,

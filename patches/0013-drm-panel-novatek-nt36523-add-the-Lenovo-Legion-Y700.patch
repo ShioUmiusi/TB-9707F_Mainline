@@ -1,7 +1,7 @@
 From 02d4baf3eb96030e2beb969842185bef48cf79e1 Mon Sep 17 00:00:00 2001
 From: Y700 mainline bring-up <y700@localhost>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 13/13] drm/panel: novatek-nt36523: add the Lenovo Legion Y700
+Subject: [PATCH 13/18] drm/panel: novatek-nt36523: add the Lenovo Legion Y700
  panel
 
 The Y700 Gen1 carries an NT36523 driven over two DSI links, three C-PHY
