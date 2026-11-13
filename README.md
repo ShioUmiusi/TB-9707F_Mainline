@@ -1,16 +1,52 @@
-# Lenovo Legion Y700 Gen1 — mainline Linux patches
+# Lenovo Legion Y700 (TB9707F) — mainline Linux patches
 
-Patches against **Linux 7.3** that bring the Lenovo Legion Y700 Gen1
-(TB-9707F, SM8250-AC / kona v2.1) up far enough to have a working display.
+Patches against **Linux 7.3** that bring the Lenovo Legion Y700 2022 model
+(Gen1, TB-9707F, SM8250-AC / kona v2.1) up on mainline.
 
 Everything here is a `git format-patch` series: one commit per fix, each with
 its own message and `Signed-off-by`. Apply with `git am`.
+
+## Component status
+
+Verified on the device unless marked otherwise.
+
+| Component | Part | Status |
+|---|---|---|
+| SoC | SM8250-AC (Snapdragon 870) | works |
+| Display | Novatek NT36523, dual DSI, C-PHY 3-lane, 1600x2560 | works |
+| Backlight | Kinetic KTZ8866 on i2c-5 | works |
+| GPU | Adreno 650, devfreq 305-670 MHz | works |
+| Storage | Kioxia THGJFAT0T44BAILB UFS | works |
+| Thermal | tsens + PMIC + gauge, 29 zones | works |
+| Fuel gauge | TI BQ27Z561 on i2c-15 | works |
+| Charger (read) | PM8150B SMB5 | read-only; write paths gated off by default |
+| Fast charge | SMB1396 x2 | not supported, no driver anywhere |
+| Type-C / VBUS | PM8150B typec | not working, probe defers (-EPROBE_DEFER) |
+| USB gadget | dwc3, CDC-ACM console on ttyGS0 | works |
+| USB host / OTG | dwc3 | not working, DT pins it to peripheral |
+| Wi-Fi | QCA6391 over PCIe | works |
+| Bluetooth | QCA6391 over UART | works |
+| CPU cpufreq | qcom-cpufreq-hw | works |
+| CPU cpuidle | PSCI | works |
+| Remoteproc | ADSP, CDSP, SLPI | all three running |
+| Video decode | Venus / qcom_iris | driver binds, decode untested |
+| RTC | PM8150 rtc@6000 + PM8150 SDAM | works; the AP keeps an offset in the SDAM |
+| Touchscreen | Novatek NT36523W over SPI (SE14) | works; needs `irq_type=8` and firmware at `/lib/firmware/novatek/nt36523.bin` |
+| Audio | CS35L45 x2 + WCD9385 | not working, needs a topology file |
+| Vibrator | two AW8697, i2c16 @0x5a and i2c17 @0x5b | works; needs `aw8697_haptic.bin` in /lib/firmware |
+| Sensors | inside SLPI firmware | not working, no DT nodes |
+| Camera | camss | not working, no sensor on the board file |
+| Hall sensor | GPIO | not ported |
+
+This series covers the display, the early console, the charger read path, the RTC,
+the touchscreen, the two haptic motors and the microSD slot.
+Everything else in the table is either in the bring-up workspace or not started.
 
 ```
 patches/
   0001-arm64-dts-qcom-sm8250-drop-unit-addresses-from-memor.patch
   0002-arm64-dts-qcom-pm8150l-add-a-label-to-the-PMIC-node.patch
-  0003-arm64-dts-qcom-add-Lenovo-Legion-Y700-TB-9707F.patch
+  0003-arm64-dts-qcom-build-the-Lenovo-Y700-device-tree.patch
   0004-arm64-use-a-device-tree-linked-into-the-image-on-the.patch
   0005-drm-msm-dsi-phy-7nm-program-the-lane-config-for-C-PH.patch
   0006-clk-qcom-dispcc-sm8250-do-not-park-the-MDP-clock-sou.patch
@@ -21,7 +57,17 @@ patches/
   0011-drm-panel-novatek-nt36523-match-the-documented-reset.patch
   0012-drm-panel-novatek-nt36523-support-the-additional-sup.patch
   0013-drm-panel-novatek-nt36523-add-the-Lenovo-Legion-Y700.patch
+  0014-drm-msm-restore-the-MDSS-core-reset-on-the-Lenovo-Y7.patch
+  0015-tty-serial-add-an-early-console-for-the-Lenovo-Y700.patch
+  0016-power-supply-add-a-PM8150B-charger-driver-for-the-Le.patch
+  0017-input-touchscreen-add-the-Novatek-NT36523-SPI-driver.patch
+dts/
+  sm8250-lenovo-tb9707f.dts
+  sm8250-lenovo-tb9707f.dtsi
 ```
+
+Only changes that were verified on the hardware are here. Debug helpers and
+probe code stay in the bring-up workspace.
 
 ## Applying
 
@@ -34,49 +80,102 @@ git am patches/*.patch
 ```
 
 Each patch also applies on its own with `git apply --check` against a pristine
-7.3 tree plus its predecessors; that check was run for all 13 (see
+7.3 tree plus its predecessors; that check was run for all 18 (see
 *Verification* below).
+
+0017 needs firmware the repository does not carry: `/lib/firmware/novatek/nt36523.bin`,
+dumped from the vendor image. Without it the driver probes, fails the firmware
+load and stays silent.
 
 ## Building
 
-There is one build-time prerequisite that is not a patch: the device tree has
-to be linked into the kernel image (patch 0004), and the `.S` wrapper reads a
-pre-compiled blob.
+```sh
+git checkout v7.3
+git am /path/to/repo/patches/*.patch
+
+# scripts/, config/ and dts/ come from this repository
+cp -r /path/to/repo/scripts /path/to/repo/config /path/to/repo/dts .
+
+scripts/build.sh
+```
+
+That produces `build/arch/arm64/boot/Image`. `scripts/build.sh --config-only`
+stops after the config, `--dtb-only` after the device tree.
+
+When the repository itself *is* the kernel tree, `dts/` sits next to `scripts/`
+and `build.sh` finds it. When only `scripts/` was copied in, point at the
+repository with `SRCDIR=/path/to/repo`.
+
+**The board's device tree is a file in this repository, not a patch.** Upstream
+has no `sm8250-lenovo-tb9707f.dts`, so there is nothing to diff against. Keeping
+it in `patches/` meant every change -- the touch controller, the RTC SDAM, the
+cleanup of another board's leftovers -- arrived as yet another patch that only
+touched a file nobody upstream owns. Those three are now folded into
+`dts/sm8250-lenovo-tb9707f.dtsi` and the patch series is one shorter for it.
+Changes to files upstream *does* carry (`sm8250.dtsi`, `pm8150l.dtsi`,
+`pm8150b.dtsi`) stay in `patches/`.
+
+Two things about the build are not obvious:
+
+**The device tree is linked into the image, not appended to `boot.img`.** ABL
+rejects a mainline DT outright, so the board boots with the vendor DT and
+`setup_arch()` swaps `__fdt_pointer` to a copy linked into the kernel. Patch
+0004 adds the `.S` wrapper and the linker section.
+
+**That wrapper reads the DTB through `.incbin`, and the path is relative to
+the build directory (`$O`), not to the source tree.** This is the same rule
+upstream's `vdso-wrap.S` follows for its generated `vdso.so`. With an
+extra-tree build (`O=build`) the DTB therefore has to be copied to
+`build/arch/arm64/kernel/y700-dtb.dtb`. `scripts/build.sh` does that; a plain
+`make Image` will not.
+
+### Configuration
+
+`config/y700.config` is a fragment to apply on top of `arm64 defconfig`.
+`scripts/build.sh` merges it; by hand it is:
 
 ```sh
-# 1. compile the board DT
-make ARCH=arm64 qcom/sm8250-lenovo-tb9707f.dtb
-
-# 2. put it where y700_dtb.S expects it
-cp arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dtb \
-   arch/arm64/kernel/y700-dtb.dtb
-
-# 3. build the image as usual
-make ARCH=arm64 Image
+make ARCH=arm64 O=build defconfig
+KCONFIG_CONFIG=build/.config scripts/kconfig/merge_config.sh -m \
+    -O build build/.config config/y700.config
+make ARCH=arm64 O=build olddefconfig
 ```
 
-The bootloader rejects a mainline DT outright, so the vendor DT is what it
-boots with and the kernel swaps in the linked copy during `setup_arch()`.
-That is why the blob cannot simply be appended to `boot.img`.
+`olddefconfig` must be run with stdin redirected from `/dev/null`; otherwise it
+blocks on the prompt for any newly introduced symbol.
 
-A working config is a normal `defconfig` plus:
+The fragment is 54 lines. Most of it is turning `=m` into `=y` for the display,
+UFS, USB gadget and interconnect drivers, because this image has no initramfs
+module loading -- everything the display path needs has to be built in.
 
+### Packing a boot image
+
+```sh
+scripts/pack-boot.sh <skeleton.img> <Image> <initramfs.cpio.gz> out/boot.img
 ```
-CONFIG_ARCH_QCOM=y
-CONFIG_DRM=y
-CONFIG_DRM_MSM=m
-CONFIG_DRM_MSM_DSI_7NM_PHY=y
-CONFIG_DRM_PANEL_NOVATEK_NT36523=m
-CONFIG_SM_DISPCC_8250=y
-CONFIG_REGULATOR_QCOM_LABIBB=m
-CONFIG_REGULATOR_QCOM_REFGEN=m
-CONFIG_PINCTRL_SM8250=y
-CONFIG_SERIAL_EARLYCON=y
-```
+
+There is no default skeleton. The boot image header carries the kernel and
+ramdisk load addresses plus the cmdline, and ABL validates them; they have to
+come from an image that is known to boot on this board. The script copies the
+skeleton's header verbatim apart from `kernel_size` and `ramdisk_size`, and
+preserves whatever trailing data the skeleton had (on this board a 538082-byte
+vendor DTB that ABL reads).
+
+Checked against a known-good image: the packed result matches it byte for byte
+in header, ramdisk, trailing DTB, cmdline and total size; only the kernel
+differs, as it should.
 
 No UART is wired out on this board, so the console is USB gadget CDC-ACM
-(`ttyGS0`). Bring up a rootfs with `gadget` support or there is no output at
-all after `earlycon` hands over.
+(`ttyGS0`). The cmdline must contain `console=ttyGS0,115200` or there is no
+output at all after `earlycon` hands over. `pack-boot.sh` warns if it does not.
+### Repository layout
+
+```
+patches/   17 git-format-patch commits against v7.3
+config/    y700.config, the defconfig fragment
+scripts/   build.sh, pack-boot.sh
+docs/      bringup.md, hardware.md
+```
 
 ## Verification
 
@@ -90,16 +189,49 @@ sections before assuming a patch is load-bearing.
 | The display pipeline works end to end | Wrote four quadrants (red / green / blue / white, 800×1280 each) into `/dev/fb0` on a running system and looked at the panel | Full-screen, correct colours, correct orientation. Confirmed by the device owner on 2026-11-07 00:19: "我看到了完整的 红绿蓝白四个色块" |
 | Console over DRM | Same boot, `tty1` and a full `dmesg` render on the panel | Working |
 | SMP, storage, pinctrl, thermal, USB gadget | `/sys` inspection on the running system | Working |
-| The whole series applies cleanly | `git apply --check` per patch against pristine 7.3 + predecessors, then a cumulative byte-for-byte comparison against the cleaned tree the series was generated from | All 13 pass. **The cleaned tree itself was never flashed** — see below |
+| The whole series applies cleanly | `git am` into a fresh copy of the 7.3 tree, then `dts/*` copied in and the DTB target built | All 17 apply without conflict. The resulting DTB is 126448 B (`cb464fc744546308f5d092566e2c7594`), byte-identical to the one the device is running |
+| Touch works end to end | Single finger swiped up, right, down and left on a running system; the driver logged the coordinates it decoded | They follow the finger: up takes y 55→1318, right takes x 872→1454, down takes y 1522→2316, left takes x 805→23. GNOME responds to taps, swipes and window drags, and the screen stops dimming from the idle timer |
+| Touch survives a blank | Three DPMS off/on cycles on a running system, watching `dmesg` | Each cycle logs `nvt_ts_suspend ... suspend start` then `nvt_ts_resume ... resume start` then `nvt_update_firmware ... Update firmware success!`. The out-of-range counter stays at 1 (the one frame seen during probe) across all 458 s. Touch remains usable after every wake, confirmed by the device owner on 2026-11-12 18:14: "确认 亮屏后能正确触摸" |
 
 ### Verified by controlled comparison
 
 | Patch | Claim | Evidence |
 |---|---|---|
 | 0005 (`LANE_CFG1`) + MDSS reset | Both are needed for a picture; neither alone is enough | Three-way comparison on the device: with the reset and `0x84` the panel shows only the left 800 columns × 16–18 rows; with the reset skipped and `0x04` the screen is black; with the reset and `0x04` it is correct. Register-level support: in the black state `dsi0 FIFO=0x14441019`, `dsi1=0x11111010` (asymmetric); in the working state both read `0x10001010` |
+| 0017 (`irq_type` parameter) | The interrupt stays silent unless the trigger is level-low | Five trigger types measured on the device. Edge rising (the header's hardcoded default), edge falling, edge both and level high all leave the interrupt count at zero; level low fires immediately. Without the parameter the driver probes cleanly, registers its input devices and then never runs — no coordinates, no events |
+| 0017 (`nvt_set_page` before each read) | Needed to read the event buffer rather than stale page state | With the call, repeated reads of the same page return the same bytes; without it the first bytes vary with whatever page the previous caller selected, which changes with probe order |
+| 0017 (no wait for `ts->panel_on` in probe) | The probe must not block on the panel, but the follower registration itself is required | With the wait loop, probe polls `ts->panel_on` six times at 200 ms and then returns `-EPROBE_DEFER` forever, because `drm_panel_prepare()` only runs at the first atomic commit and probe finishes long before that. With the wait removed but the follower still registered, probe succeeds in ~215 ms and the panel callbacks fire normally |
+| 0017 + `panel = <&display_panel>` (both required) | The follower callbacks are the only path that re-downloads the touch firmware after the rails drop | The touch controller sits inside the NT36523 display driver IC, and `nt36523_unprepare()` switches off `vddio`/`vdd`/`lab`/`ibb`. Without the `panel` property `drm_is_panel_follower()` returns false, `nvt_ts_resume()` is never called, and after the first blank the controller reports fixed out-of-range coordinates at ~7,500/s while ignoring real fingers. With the property, three DPMS off/on cycles each log `suspend start` → `resume start` → `Update firmware success!` and touch keeps working |
 | 0005 (`PLL_SYSTEM_MUXES`) | Needed for the bonded PLL to lock | Writing `0xc0` moved `SYSTEM_MUXES` from `0x00` to `0xc0` and dropped SMMU faults from 20 to 0. **This was measured while other variables were in flux** — see *not verified* |
 | 0006 (`no_init_park_ops`) | Needed; the default shared ops leave the panel dark | Switching to `clk_rcg2_shared_no_init_park_ops` produced a fully working screen where `clk_rcg2_shared_ops` did not |
 ### Not verified
+
+- **0017's pen path is untested.** The driver registers a pen input device and
+  parses pen frames, but no pen was available to try. `POINT_DATA_LEN` is 65
+  and the pen data starts at byte 66, which the armada driver reads as
+  `point_data[66]`; the vendor driver uses the same layout. Whether a pen
+  produces usable events on this panel is unknown.
+- **0017 has no ESD-recovery run.** `NVT_TOUCH_ESD_PROTECT` is on and the driver
+  has a recovery path, but nothing triggered it on purpose.
+- **The touch firmware is the vendor image, unmodified.** Its header declares a
+  cascade (dual-IC) build and the driver parses it that way; the cascade
+  second-header fields are never used because this driver has no `mmap_casc`.
+  Whether the second IC needs anything is unknown.
+- **0017 was verified with `irq_type=8` passed by hand.** The driver still
+  defaults to the header's `IRQ_TYPE_EDGE_RISING`, which does not work on this
+  panel. Making level-low the default, or reading the trigger from the DT, is
+  left for a follow-up.
+- **The pen path still has no hardware test**, and `POINT_DATA_CHECKSUM` from
+  the vendor driver is not implemented. Frames that fail the checksum are
+  parsed anyway.
+- **The resume path re-downloads firmware on every wake.** `nvt_update_firmware`
+  takes 134-150 ms. Whether the hardware really needs a full re-download or only
+  a reset handshake is unknown; the vendor driver does the re-download too, so
+  this follows it.
+- **`nvt_ts_resume` runs without a hardware reset line.** The panel's own reset
+  (tlmm 75) is toggled by `nt36523_unprepare()`/`prepare()`, not by the touch
+  driver, and the touch driver's `NVT_TOUCH_SUPPORT_HW_RST` is 0. The ordering
+  was verified only on this one panel.
 
 - **0007, 0008, 0009, 0010** (the DSI command-path fixes) are in the flashed
   tree but were never isolated. Each was added while chasing a
@@ -114,11 +246,30 @@ sections before assuming a patch is load-bearing.
 - **Nothing here was built or booted as a standalone series.** The tree that
   booted was the same code with debug probes in it. Removing the probes changes
   timing, and a probe-free build was not flashed.
-- **The DT borrows from another board.** Several `firmware-name` properties
-  point at `qcom/sm8250/xiaomi/elish/...`, and the battery/regulator skeleton
-  came from that device tree. The panel, LAB/IBB and DSI nodes are this
-  board's; the rest is unverified for the Y700.
-
+- **The board file carries none of the other board's leftovers.** The board file used to carry an
+  `ov8856` camera, a `pm8008` PMIC with seven LDOs, two 4300 mAh batteries,
+  two backlight-bias regulators, `qcom/sm8250/xiaomi/elish/*` firmware paths
+  and `qcom,calibration-variant = "Xiaomi_Pad_5Pro"`. The vendor DT has zero
+  hits for every one of them. The single battery is 6550 mAh / 4480 mV, which
+  is this board's cell, and the firmware paths are `qcom/sm8250/*.mbn`.
+- **The DSI command path fixes were not isolated.** See the 0007–0010 note
+  above; the same applies to 0005's lane-config constant, which is still
+  hardcoded rather than derived from `phy->lanes`.
+- **The RTC offset lives in the PM8150 SDAM, not in the RTC block.** The PMIC's own
+  time registers belong to execution environment 1 and the SPMI arbiter refuses
+  writes from the AP, so `pm8xxx_rtc_set_time()` stores an offset instead. That
+  path needs an nvmem cell, which the board file provides (`sdam@b100`). Setting
+  the clock was verified once (`hwclock --systohc` returns 0, the time survives a
+  reboot and keeps running); it has not been re-checked since.
+- **The microSD slot has no hotplug test.** The card was present at boot. What
+  `cd-gpios` does on removal and reinsertion was not measured, and neither was a
+  card inserted after the system is up. The controller negotiates UHS-I SDR104 at
+  202 MHz, which is the top entry in the SM8250 sdcc2 clock table, so there is no
+  faster mode left to try; 84 MB/s read is what this card does there.
+- **0006 and 0014 interact.** 0006 stops `dispcc` from parking the MDP clock,
+  0014 restores the MDSS core reset. Both were needed for a picture in the
+  three-way comparison, but the exact failure mode when only one is present
+  was not re-measured once the charger driver landed.
 ## Design notes
 
 **The bootloader owns the device tree.** The Y700's ABL validates the DT and

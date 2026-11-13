@@ -9,3 +9,9 @@ arch/arm64/kernel/y700-dtb.dtb
 *.ko
 *.bin
 firmware/
+
+# Local scratch from restructuring; not part of the release
+.backup-patches-*/
+
+# Board-tree backups; never part of the release
+dts/*.bak-*
