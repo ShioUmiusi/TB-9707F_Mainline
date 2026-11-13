@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 2023 Jianhua Lu <lujianhua000@gmail.com>
+ */
+
+/dts-v1/;
+
+#include "sm8250-lenovo-tb9707f.dtsi"
+
+/ {
+	model = "Lenovo Legion Y700 (TB-9707F)";
+	compatible = "lenovo,tb9707f", "qcom,sm8250";
+};
+
+/* RAM layout reported by this device's ABL (three banks, ~8 GiB total).
+ * Required because the kernel now uses this DT instead of the vendor one
+ * that ABL would have filled the /memory node in.
+ */
+&{/memory} {
+	reg = <0x0 0x80000000 0x0 0x3bb00000>,
+	      <0x0 0xc0000000 0x0 0xc0000000>,
+	      <0x1 0x80000000 0x1 0x0>;
+};
+
+&display_panel {
+	compatible = "lenovo,tb9707f-nt36523", "novatek,nt36523";
+	status = "okay";
+};
