@@ -1,5 +1,5 @@
 From 551e654669e491b115d6de029268492bb625bbda Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Thu, 12 Nov 2026 01:55:01 +0800
 Subject: [PATCH 17/18] input: touchscreen: add the Novatek NT36523 SPI driver
 
@@ -35,7 +35,7 @@ Verified on hardware: the controller reports fw_ver 0x25 and PID 6040,
 three fingers decode to ids 1/2/3 with status 2, and a single finger swiped
 up, right, down and left produces coordinates that follow it.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/input/touchscreen/Kconfig             |    7 +
  drivers/input/touchscreen/Makefile            |    1 +

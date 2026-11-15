@@ -1,5 +1,5 @@
 From 16986791d8600df8a9f346a964512cac1bcf4454 Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 8/18] drm/msm/dsi: trigger read commands on the link that
  issued them
@@ -13,7 +13,7 @@ started, and the caller waited for a completion that could not arrive.
 
 Pass the direction down and apply the skip to writes only.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/msm/dsi/dsi.h         |  3 ++-
  drivers/gpu/drm/msm/dsi/dsi_host.c    |  7 ++++---

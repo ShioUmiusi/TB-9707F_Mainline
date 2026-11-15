@@ -1,5 +1,5 @@
 From aca8ac8286ee37d3d23b1697b325e58d704feb51 Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 7/18] drm/msm/dsi: do not gate the command DMA on a TE signal
  nobody provides
@@ -13,7 +13,7 @@ While video mode is off there is no frame boundary to wait for, so every
 command transfer times out with -110 and the panel never receives its init
 sequence. Program the software DMA trigger alone.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/msm/dsi/dsi_host.c | 17 ++++++++++++-----
  1 file changed, 12 insertions(+), 5 deletions(-)

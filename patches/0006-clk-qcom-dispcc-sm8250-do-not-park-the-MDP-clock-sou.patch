@@ -1,5 +1,5 @@
 From f889eb6dbe32ce8635ad5c1b943c033c5dc2e127 Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 6/18] clk: qcom: dispcc-sm8250: do not park the MDP clock
  source at init
@@ -14,7 +14,7 @@ it during dispcc probe leaves the panel dark. Use
 clk_rcg2_shared_no_init_park_ops, which keeps the shared-update behaviour but
 skips the init-time park.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/clk/qcom/dispcc-sm8250.c | 8 +++++++-
  1 file changed, 7 insertions(+), 1 deletion(-)

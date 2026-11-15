@@ -1,5 +1,5 @@
 From 1b6e1bf601241caf812871b96108ed5e993214ca Mon Sep 17 00:00:00 2001
-From: y700 <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Tue, 10 Nov 2026 22:20:06 +0800
 Subject: [PATCH 16/18] power: supply: add a PM8150B charger driver for the
  Lenovo Y700
@@ -28,7 +28,7 @@ qcom-spmi-adc5 provides the IIO channels, then probe retries and succeeds.
 
 The write paths are not verified.
 
-Signed-off-by: y700 <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 
  arch/arm64/boot/dts/qcom/pm8150b.dtsi         |   32 +

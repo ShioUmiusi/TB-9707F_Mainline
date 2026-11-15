@@ -1,5 +1,5 @@
 From e13ca0daff1bedc2d43db353817b1501081732a4 Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 11/18] drm/panel: novatek-nt36523: match the documented reset
  sequence
@@ -14,7 +14,7 @@ that is, five level changes at 10/10/10/10/20 ms, ending released. Program
 that sequence instead, with the timings taken from the vendor value rather
 than from the existing 12 ms constant.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/panel/panel-novatek-nt36523.c | 24 ++++++++++++-------
  1 file changed, 16 insertions(+), 8 deletions(-)

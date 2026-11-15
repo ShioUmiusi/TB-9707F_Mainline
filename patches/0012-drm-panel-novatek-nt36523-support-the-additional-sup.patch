@@ -1,5 +1,5 @@
 From 19ae4d94a8db3cc6f20c3899e957a97f7f656c19 Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 12/18] drm/panel: novatek-nt36523: support the additional
  supply rails
@@ -15,7 +15,7 @@ Add the three optional rails, enable them in the documented order, and tear
 them down in reverse on disable and on a failed prepare. Existing DTs that
 only describe vddio keep working: the new rails are optional.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/panel/panel-novatek-nt36523.c | 83 ++++++++++++++++++-
  1 file changed, 81 insertions(+), 2 deletions(-)

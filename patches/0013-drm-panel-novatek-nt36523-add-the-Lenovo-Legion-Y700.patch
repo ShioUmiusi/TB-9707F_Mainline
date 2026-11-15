@@ -1,5 +1,5 @@
 From 02d4baf3eb96030e2beb969842185bef48cf79e1 Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 13/18] drm/panel: novatek-nt36523: add the Lenovo Legion Y700
  panel
@@ -12,7 +12,7 @@ Add the mode, the vendor init sequence and the panel descriptor. The init
 sequence is sent to both links; the DDIC is a single chip behind two ports,
 so both halves get the same register writes.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/panel/panel-novatek-nt36523.c | 525 ++++++++++++++++++
  1 file changed, 525 insertions(+)

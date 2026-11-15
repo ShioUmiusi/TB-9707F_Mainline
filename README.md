@@ -303,6 +303,29 @@ Two things were in the local bring-up tree and are deliberately excluded:
   `sync_state()` pending message. Cosmetic; belongs in a separate series if
   anywhere.
 
+## Upstream sources
+
+Every component borrowed from another project, with the pinned reference. Anything
+not listed here was written for this project.
+
+| Component | Source | Pinned at | What we use it for |
+|---|---|---|---|
+| bring-up methodology | [yzddmr6/android-mainline-port](https://github.com/yzddmr6/android-mainline-port) | - | the overall porting approach, not code |
+| reference device tree | `sm8250-xiaomi-elish-common.dtsi` | - | node shapes only; every value taken from it is logged in the bring-up workspace, not here |
+| reference device tree | `armada-tb321fu` (Gen5, same product line) | local clone | kernel patch ideas; where a patch derives from one of theirs, the commit message says so |
+| `qbootctl` | [linux-msm/qbootctl](https://github.com/linux-msm/qbootctl) | commit `39a6e6daaf029fb0a083777679a15ea2c18f72de` | referred to by the rootfs repository; not carried here |
+| Cirrus CS35L45 driver | [CirrusLogic/linux-drivers](https://github.com/CirrusLogic/linux-drivers) | branch `v6.12-cs35l45`, commit `03f6a22d` | planned replacement of the mainline `cs35l45` driver; **not merged into this series yet** |
+
+Nothing in `dts/` is copied wholesale from another device. Where a value could not
+be read out of this device's own vendor DTBO, the patch message says which
+reference board it came from.
+
+## License
+
+GPL-2.0-or-later for the patches and scripts written for this project. The patches
+themselves are kernel code and follow the Linux kernel license. See
+[LICENSE.md](LICENSE.md).
+
 ## Hardware and bring-up notes
 
 See [`docs/hardware.md`](docs/hardware.md) for the board facts and

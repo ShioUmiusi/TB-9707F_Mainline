@@ -1,5 +1,5 @@
 From 059c9ba5646dfbc27c4eca9bef9fc30acae91cbb Mon Sep 17 00:00:00 2001
-From: y700 <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Tue, 10 Nov 2026 09:38:27 +0800
 Subject: [PATCH 14/18] drm/msm: restore the MDSS core reset on the Lenovo Y700
 
@@ -13,7 +13,7 @@ and the DSI FIFOs go asymmetric.
 Leaving the subsystem un-reset strands its state machines where Linux
 cannot take them over.
 
-Signed-off-by: y700 <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 
  arch/arm64/kernel/y700_dtb.S   |  2 +-

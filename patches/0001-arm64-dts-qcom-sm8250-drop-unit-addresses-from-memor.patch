@@ -1,5 +1,5 @@
 From 4d89ad110eff2c63d61d566217d52a17ca2d63a5 Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:31 +0800
 Subject: [PATCH 1/18] arm64: dts: qcom: sm8250: drop unit addresses from
  memory and soc
@@ -16,7 +16,7 @@ reason: the bootloader matches /soc.
 Both changes are no-ops for boards whose bootloader leaves the DT alone,
 because the kernel reads the node by label and by device_type, not by name.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  arch/arm64/boot/dts/qcom/sm8250.dtsi | 12 ++++++++----
  1 file changed, 8 insertions(+), 4 deletions(-)

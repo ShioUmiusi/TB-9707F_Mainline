@@ -1,5 +1,5 @@
 From 7c2d4c2684d46d34968e9e32c9ddd145466dbe47 Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 5/18] drm/msm/dsi: phy 7nm: program the lane config for C-PHY
  and start the PLL
@@ -17,7 +17,7 @@ PLL_SYSTEM_MUXES is left at whatever the bootloader programmed. For a bonded
 dual-link setup it has to be 0xc0 before the PLL comes out of shutdown, with a
 short settle delay; leaving it alone leaves the bonded PLL unconfigured.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c | 14 ++++++++++++--
  1 file changed, 12 insertions(+), 2 deletions(-)

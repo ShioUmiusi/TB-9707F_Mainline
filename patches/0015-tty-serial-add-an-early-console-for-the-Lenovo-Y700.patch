@@ -1,5 +1,5 @@
 From 91eed644e7f840148ba55174e88a20a12579262e Mon Sep 17 00:00:00 2001
-From: y700 <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Tue, 10 Nov 2026 09:38:27 +0800
 Subject: [PATCH 15/18] tty: serial: add an early console for the Lenovo Y700
 
@@ -14,7 +14,7 @@ holds ten lines of text, which is what the bring-up work needed.
 
 Enable with earlycon=y700fb.
 
-Signed-off-by: y700 <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 
  drivers/tty/serial/Makefile          |   1 +

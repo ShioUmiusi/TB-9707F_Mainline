@@ -15,3 +15,7 @@ firmware/
 
 # Board-tree backups; never part of the release
 dts/*.bak-*
+
+# Scratch and backups; never part of the release
+.work/
+*.bak-*

@@ -1,5 +1,5 @@
 From 85a6b68a2f776cd70aecd5a4b9c06ccff90d43eb Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 9/18] drm/msm/dsi: start video mode after the panel has been
  initialised
@@ -14,7 +14,7 @@ the panel is ready, and the panel never answers.
 Move the host enable into atomic_enable(), which runs after the panel's
 prepare(). pre_enable keeps doing the power-on and PHY setup only.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/msm/dsi/dsi_manager.c | 47 +++++++++++++++++++--------
  1 file changed, 34 insertions(+), 13 deletions(-)

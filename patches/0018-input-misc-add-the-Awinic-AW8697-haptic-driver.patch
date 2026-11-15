@@ -1,5 +1,5 @@
 From 69397eccce14704562541ac8346a1e84cff7f908 Mon Sep 17 00:00:00 2001
-From: y700 bringup <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 14 Nov 2026 04:32:43 +0800
 Subject: [PATCH 18/18] input: misc: add the Awinic AW8697 haptic driver
 
@@ -9,6 +9,8 @@ carries an empty share-reset marker and only the first one drives the
 line. Both load the same 196 KB RAM firmware (aw8697_haptic.bin).
 
 The driver does not own any display resource.
+
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/input/misc/Kconfig  |   16 +
  drivers/input/misc/Makefile |    1 +

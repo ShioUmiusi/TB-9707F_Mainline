@@ -1,5 +1,5 @@
 From 0d03fa4cff277ec506faf1d0f9b2bfc87ff3754b Mon Sep 17 00:00:00 2001
-From: Y700 mainline bring-up <y700@localhost>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH 4/18] arm64: use a device tree linked into the image on the
  Lenovo Y700
@@ -23,7 +23,7 @@ arch/arm64/kernel/y700-dtb.dtb is a build product: compile
 arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dts and copy it there before
 building the image.
 
-Signed-off-by: Y700 mainline bring-up <y700@localhost>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  arch/arm64/kernel/Makefile      |  2 ++
  arch/arm64/kernel/setup.c       | 63 +++++++++++++++++++++++++++++++++
