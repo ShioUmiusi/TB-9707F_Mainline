@@ -38,7 +38,8 @@ Verified on the device unless marked otherwise.
 | Camera | camss | not working, no sensor on the board file |
 | Hall sensor | GPIO | not ported |
 
-This series covers the display, the early console, the charger read path, the RTC,
+This series covers the display, the early console, the charger (read path plus SMB5 control:
+negotiated-voltage follow, charge limits, manual bypass), the RTC,
 the touchscreen, the two haptic motors and the microSD slot.
 Everything else in the table is either in the bring-up workspace or not started.
 
@@ -61,6 +62,8 @@ patches/
   0015-tty-serial-add-an-early-console-for-the-Lenovo-Y700.patch
   0016-power-supply-add-a-PM8150B-charger-driver-for-the-Le.patch
   0017-input-touchscreen-add-the-Novatek-NT36523-SPI-driver.patch
+  0018-input-misc-add-the-Awinic-AW8697-haptic-driver.patch
+  0020-power-supply-qcom_smbx-add-SMB5-support.patch
 dts/
   sm8250-lenovo-tb9707f.dts
   sm8250-lenovo-tb9707f.dtsi

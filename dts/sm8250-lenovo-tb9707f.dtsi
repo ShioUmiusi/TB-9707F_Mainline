@@ -787,10 +787,11 @@
 					 PDO_FIXED_DATA_SWAP)>;
 
 		sink-pdos = <PDO_FIXED(5000, 3000,
-				       PDO_FIXED_DUAL_ROLE |
-				       PDO_FIXED_USB_COMM |
-				       PDO_FIXED_DATA_SWAP)
-				       PDO_VAR(5000, 12000, 5000)>;
+					PDO_FIXED_DUAL_ROLE |
+					PDO_FIXED_USB_COMM |
+					PDO_FIXED_DATA_SWAP)
+			     PDO_FIXED(9000, 2000, 0)
+			     PDO_FIXED(12000, 1500, 0)>; /* vendor dtbo:458 是 5V/3A+9V/3A+12V/2.25A，但那依赖 SMB1396 电荷泵；本机无泵，取保守值。PDO 之间不能写逗号。见 the development record/46 */
 
 		ports {
 			#address-cells = <1>;
@@ -887,12 +888,13 @@
 };
 
 &usb_1_dwc3 {
-	dr_mode = "peripheral";
+	dr_mode = "otg";
 	maximum-speed = "high-speed";
 	/* Remove USB3 phy */
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
 	usb-role-switch;
+	role-switch-default-mode = "peripheral";
 };
 
 &usb_1_hsphy {
