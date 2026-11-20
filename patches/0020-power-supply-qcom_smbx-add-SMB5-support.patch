@@ -1,5 +1,5 @@
 From: YG <yg@tb9707f.local>
-Date: Fri, 20 Nov 2026 23:37:07 +0800
+Date: Sat, 21 Nov 2026 00:20:32 +0800
 Subject: [PATCH] power: supply: qcom_smbx: add SMB5 (PM8150B) support with a
  hardware-gated write path
 
@@ -33,8 +33,8 @@ under a 5.5 minute GPU load.
 Signed-off-by: YG <yg@tb9707f.local>
 ---
  drivers/power/supply/Kconfig     |   8 +++---
- drivers/power/supply/qcom_smbx.c |  1070
- 2 files changed, 1070 insertions(+), 134 deletions(-)
+ drivers/power/supply/qcom_smbx.c |  1203
+ 2 files changed, 1203 insertions(+), 134 deletions(-)
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
 @@ -1173,13 +1173,13 @@ config BATTERY_CHARGER_SURFACE_RT
@@ -259,7 +259,7 @@ Signed-off-by: YG <yg@tb9707f.local>
   * @status_change_work: Worker to handle plug/unplug events
   * @cable_irq:		USB plugin IRQ
   * @wakeup_enabled:	If the cable IRQ will cause a wakeup
-@@ -390,16 +430,47 @@
+@@ -390,16 +430,49 @@
  	const char *name;
  	unsigned int base;
  	struct regmap *regmap;
@@ -279,6 +279,8 @@ Signed-off-by: YG <yg@tb9707f.local>
 +	unsigned int charge_limit_soc;
 +	unsigned int charge_resume_soc;
 +	bool charge_cut;
++	unsigned int thermal_fcc;
++	unsigned int thermal_fv;
 +	bool charging_enabled;   /* 用户手动开关（POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR） */
 +	bool manual_off;         /* 手动关充时，电量策略不得自动恢复充电 */
  	int cable_irq;
@@ -308,7 +310,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  };
  
  static enum power_supply_property smb_properties[] = {
-@@ -412,14 +483,125 @@
+@@ -412,14 +485,134 @@
  	POWER_SUPPLY_PROP_HEALTH,
  	POWER_SUPPLY_PROP_ONLINE,
  	POWER_SUPPLY_PROP_USB_TYPE,
@@ -355,6 +357,15 @@ Signed-off-by: YG <yg@tb9707f.local>
 +static unsigned int fv_uv;
 +module_param(fv_uv, uint, 0444);
 +MODULE_PARM_DESC(fv_uv, "Override float voltage in uV (0 = use battery info)");
++
++/* 热闭环：按电池温度与 VBAT 收窄 FCC，>45C 时把浮充降到 4.20V。
++ * 数据来源 the development record（表）与 52（原厂数值），速率 15s。 */
++static bool thermal_loop;
++module_param(thermal_loop, bool, 0644);
++MODULE_PARM_DESC(thermal_loop, "Closed-loop JEITA/step-chg on battery temperature");
++static int force_temp_dc = -1000;
++module_param(force_temp_dc, int, 0644);
++MODULE_PARM_DESC(force_temp_dc, "Force battery temp in 0.1C for table validation (-1000 = sensor)");
 +
 +/* 电量读数的来源：本机 DT 的 monitored-battery 是 phandle，不是字符串引用，
 + * 所以按 psy 名字取。 */
@@ -435,7 +446,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	if (rc < 0) {
  		dev_err(chip->dev, "Couldn't read power path status: %d\n", rc);
  		return rc;
-@@ -474,9 +656,80 @@
+@@ -474,9 +667,80 @@
  	return 0;
  }
  
@@ -517,7 +528,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	int usb_online = 0;
  	int rc;
  
-@@ -486,49 +739,36 @@
+@@ -486,49 +750,36 @@
  		return rc;
  	}
  
@@ -580,7 +591,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	return rc;
  }
  
-@@ -536,12 +776,13 @@
+@@ -536,12 +787,13 @@
  {
  	unsigned char val_raw;
  
@@ -597,7 +608,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  
  	return regmap_write(chip->regmap, chip->base + USBIN_CURRENT_LIMIT_CFG,
  			    val_raw);
-@@ -602,12 +843,10 @@
+@@ -602,12 +854,10 @@
  static int smb_get_iio_chan(struct smb_chip *chip, struct iio_channel *chan,
  			     int *val)
  {
@@ -614,7 +625,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  		*val = 0;
  		return 0;
  	}
-@@ -620,7 +859,61 @@
+@@ -620,7 +870,61 @@
  	return iio_read_channel_processed(chan, val);
  }
  
@@ -677,7 +688,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  {
  	int rc;
  	unsigned int stat;
-@@ -632,25 +925,32 @@
+@@ -632,25 +936,32 @@
  		return rc;
  	}
  
@@ -723,7 +734,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	}
  }
  
-@@ -670,8 +970,7 @@
+@@ -670,8 +981,7 @@
  	case POWER_SUPPLY_PROP_CURRENT_MAX:
  		return smb_get_current_limit(chip, &val->intval);
  	case POWER_SUPPLY_PROP_CURRENT_NOW:
@@ -733,7 +744,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
  		return smb_get_iio_chan(chip, chip->usb_in_v_chan,
  					 &val->intval);
-@@ -683,6 +982,18 @@
+@@ -683,6 +993,18 @@
  		return smb_get_prop_health(chip, &val->intval);
  	case POWER_SUPPLY_PROP_USB_TYPE:
  		return smb_apsd_get_charger_type(chip, &val->intval);
@@ -752,7 +763,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	default:
  		dev_err(chip->dev, "invalid property: %d\n", psp);
  		return -EINVAL;
-@@ -694,6 +1005,10 @@
+@@ -694,6 +1016,10 @@
  			     const union power_supply_propval *val)
  {
  	struct smb_chip *chip = power_supply_get_drvdata(psy);
@@ -763,7 +774,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  
  	switch (psp) {
  	case POWER_SUPPLY_PROP_STATUS:
-@@ -701,6 +1016,48 @@
+@@ -701,6 +1027,48 @@
  					  USBIN_SUSPEND_BIT, !val->intval);
  	case POWER_SUPPLY_PROP_CURRENT_MAX:
  		return smb_set_current_limit(chip, val->intval);
@@ -812,7 +823,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	default:
  		dev_err(chip->dev, "No setter for property: %d\n", psp);
  		return -EINVAL;
-@@ -713,6 +1070,9 @@
+@@ -713,6 +1081,9 @@
  	switch (psp) {
  	case POWER_SUPPLY_PROP_STATUS:
  	case POWER_SUPPLY_PROP_CURRENT_MAX:
@@ -822,7 +833,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  		return 1;
  	default:
  		return 0;
-@@ -722,12 +1082,15 @@
+@@ -722,12 +1093,15 @@
  static irqreturn_t smb_handle_batt_overvoltage(int irq, void *data)
  {
  	struct smb_chip *chip = data;
@@ -844,7 +855,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  		/* The hardware stops charging automatically */
  		dev_err(chip->dev, "battery overvoltage detected\n");
  		power_supply_changed(chip->chg_psy);
-@@ -770,6 +1133,153 @@
+@@ -770,6 +1144,153 @@
  		dev_err(chip->dev, "Couldn't pet the dog rc=%d\n", rc);
  
  	return IRQ_HANDLED;
@@ -998,7 +1009,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  }
  
  static const struct power_supply_desc smb_psy_desc = {
-@@ -779,41 +1289,93 @@
+@@ -779,41 +1300,93 @@
  		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
  		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
  		     BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN),
@@ -1102,7 +1113,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	/* Enable charging */
  	{ .addr = USBIN_OPTIONS_1_CFG, .mask = HVDCP_EN_BIT, .val = 0 },
  	{ .addr = CHARGING_ENABLE_CMD,
-@@ -878,7 +1440,7 @@
+@@ -878,7 +1451,7 @@
  	 */
  	{ .addr = PRE_CHARGE_CURRENT_CFG,
  	  .mask = PRE_CHARGE_CURRENT_SETTING_MASK,
@@ -1111,7 +1122,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	/*
  	 * This overrides all of the current limit options exposed to userspace
  	 * and prevents the device from pulling more than ~1A. This is done
-@@ -886,20 +1448,150 @@
+@@ -886,20 +1459,262 @@
  	 */
  	{ .addr = FAST_CHARGE_CURRENT_CFG,
  	  .mask = FAST_CHARGE_CURRENT_SETTING_MASK,
@@ -1249,6 +1260,118 @@ Signed-off-by: YG <yg@tb9707f.local>
 +}
 +static DECLARE_DELAYED_WORK(smb_soc_work, smb_soc_limit_work);
 +
++static struct smb_chip *smb_thermal_chip;
++
++static int smb_thermal_set_fcc(struct smb_chip *chip, unsigned int ua)
++{
++	unsigned int sel, back = 0;
++	int rc;
++
++	if (ua > chip->match_data->fcc_max_ua)
++		ua = chip->match_data->fcc_max_ua;
++	sel = ua / chip->match_data->fcc_step_ua;
++	rc = regmap_update_bits(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG,
++				FAST_CHARGE_CURRENT_SETTING_MASK, sel);
++	if (rc)
++		return rc;
++	regmap_read(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG, &back);
++	dev_info(chip->dev,
++		 "thermal: fcc=%u uA sel=%u (off=0x%x abs=0x%x) readback=%u step=%u\n",
++		 ua, sel, FAST_CHARGE_CURRENT_CFG, chip->base + FAST_CHARGE_CURRENT_CFG,
++		 back & FAST_CHARGE_CURRENT_SETTING_MASK,
++		 chip->match_data->fcc_step_ua);
++	return 0;
++}
++
++static int smb_thermal_set_fv(struct smb_chip *chip, unsigned int uv)
++{
++	unsigned int sel, back = 0;
++	int rc;
++
++	if (uv < chip->match_data->fv_min_uv || uv > chip->match_data->fv_max_uv)
++		return -EINVAL;
++	sel = (uv - chip->match_data->fv_min_uv) / chip->match_data->fv_step_uv;
++	rc = regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
++				FLOAT_VOLTAGE_SETTING_MASK, sel);
++	if (rc)
++		return rc;
++	regmap_read(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG, &back);
++	dev_info(chip->dev, "thermal: fv=%u uV sel=%u (abs=0x%x) readback=%u\n",
++		 uv, sel, chip->base + FLOAT_VOLTAGE_CFG,
++		 back & FLOAT_VOLTAGE_SETTING_MASK);
++	return 0;
++}
++
++static void smb_thermal_work(struct work_struct *work)
++{
++	struct smb_chip *chip = smb_thermal_chip;
++	union power_supply_propval t = {0}, v = {0};
++	unsigned int fcc, fv, prev_fcc, prev_fv;
++	int temp_dc, rc;
++
++	if (!chip || !write_enable || !thermal_loop || chip->manual_off)
++		goto rearm;
++
++	if (force_temp_dc != -1000) {
++		temp_dc = force_temp_dc;
++	} else {
++		if (!smb_batt_psy)
++			goto rearm;
++		rc = power_supply_get_property(smb_batt_psy, POWER_SUPPLY_PROP_TEMP, &t);
++		if (rc)
++			goto rearm;
++		temp_dc = t.intval;
++	}
++	if (temp_dc < -200 || temp_dc > 800)
++		goto rearm;   /* 读数不合理：保持上一次的值，不当作 0C */
++
++	if (power_supply_get_property(smb_batt_psy, POWER_SUPPLY_PROP_VOLTAGE_NOW, &v))
++		v.intval = 0;
++
++	/* JEITA 与 step-chg 取更保守的一个 */
++	if (temp_dc < 0)
++		fcc = 0;
++	else if (temp_dc <= 150)
++		fcc = 400000;
++	else if (temp_dc <= 450)
++		fcc = 1500000;
++	else if (temp_dc <= 480)
++		fcc = 400000;
++	else
++		fcc = 0;
++
++	if (fcc && v.intval >= 4250000)
++		fcc = min(fcc, 600000U);
++	else if (fcc && v.intval >= 4200000)
++		fcc = min(fcc, 1000000U);
++
++	/* >45C 降浮充，先降 FV 再降 FCC */
++	fv = (temp_dc > 450) ? 4200000U : 4400000U;
++
++	prev_fcc = chip->thermal_fcc;
++	prev_fv = chip->thermal_fv;
++	if (fv != prev_fv || !prev_fv) {
++		int frc = smb_thermal_set_fv(chip, fv);
++		if (!frc)
++			chip->thermal_fv = fv;
++		else
++			dev_warn(chip->dev,
++				 "thermal: set_fv %u failed rc=%d (allowed %u-%u step %u)\n",
++				 fv, frc, chip->match_data->fv_min_uv,
++				 chip->match_data->fv_max_uv,
++				 chip->match_data->fv_step_uv);
++	}
++	if (fcc != prev_fcc || !prev_fcc) {
++		if (!smb_thermal_set_fcc(chip, fcc))
++			chip->thermal_fcc = fcc ? fcc : 250000U;
++		dev_info(chip->dev, "thermal: temp=%d.%dC vbat=%d uV -> jeita/step fcc=%u uA\n",
++			 temp_dc / 10, abs(temp_dc % 10), v.intval, fcc);
++	}
++rearm:
++	schedule_delayed_work((struct delayed_work *)work, msecs_to_jiffies(15000));
++}
++static DECLARE_DELAYED_WORK(smb_thermal_work_struct, smb_thermal_work);
++
 +static int smb_init_hw(struct smb_chip *chip,
 +		       const struct smb_init_register *init_seq, size_t len)
  {
@@ -1269,7 +1392,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  		if (rc < 0)
  			return dev_err_probe(chip->dev, rc,
  					     "%s: init command %d failed\n",
-@@ -930,11 +1622,38 @@
+@@ -930,11 +1745,38 @@
  	return 0;
  }
  
@@ -1308,7 +1431,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	int rc, irq;
  
  	chip = devm_kzalloc(&pdev->dev, sizeof(*chip), GFP_KERNEL);
-@@ -954,20 +1673,88 @@
+@@ -954,20 +1796,88 @@
  		return dev_err_probe(chip->dev, rc,
  				     "Couldn't read base address\n");
  
@@ -1402,7 +1525,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  
  	supply_config.drv_data = chip;
  	supply_config.fwnode = dev_fwnode(&pdev->dev);
-@@ -978,7 +1765,7 @@
+@@ -978,7 +1888,7 @@
  	memcpy(desc, &smb_psy_desc, sizeof(smb_psy_desc));
  	desc->name =
  		devm_kasprintf(chip->dev, GFP_KERNEL, "%s-charger",
@@ -1411,7 +1534,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	if (!desc->name)
  		return -ENOMEM;
  
-@@ -988,28 +1775,55 @@
+@@ -988,28 +1898,55 @@
  		return dev_err_probe(chip->dev, PTR_ERR(chip->chg_psy),
  				     "failed to register power supply\n");
  
@@ -1484,7 +1607,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  			   smb_handle_usb_plugin);
  	if (rc < 0)
  		return rc;
-@@ -1028,23 +1842,145 @@
+@@ -1028,23 +1965,155 @@
  	if (rc < 0)
  		return dev_err_probe(chip->dev, rc, "Couldn't set wake irq\n");
  
@@ -1547,6 +1670,16 @@ Signed-off-by: YG <yg@tb9707f.local>
 +				 chip->charge_limit_soc, chip->charge_resume_soc);
 +			schedule_delayed_work(&smb_soc_work, msecs_to_jiffies(15000));
 +		}
++	}
++
++	/* 热闭环独立于电量上限：即使不设上限也要跑 */
++	if (thermal_loop) {
++		if (!smb_batt_psy)
++			smb_batt_psy = power_supply_get_by_name(batt_psy_name);
++		smb_thermal_chip = chip;
++		dev_info(chip->dev, "thermal loop: on (battery=%s)\n",
++			 smb_batt_psy ? batt_psy_name : "missing");
++		schedule_delayed_work(&smb_thermal_work_struct, msecs_to_jiffies(15000));
 +	}
 +
 +	if (fv_uv)
@@ -1634,7 +1767,7 @@ Signed-off-by: YG <yg@tb9707f.local>
  	.driver = {
  		.name = "qcom-smbx-charger",
  		.of_match_table = smb_match_id_table,
-@@ -1054,6 +1990,6 @@
+@@ -1054,6 +2123,6 @@
  module_platform_driver(qcom_spmi_smb);
  
  MODULE_AUTHOR("Casey Connolly <casey.connolly@linaro.org>");
