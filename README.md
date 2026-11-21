@@ -64,6 +64,11 @@ patches/
   0017-input-touchscreen-add-the-Novatek-NT36523-SPI-driver.patch
   0018-input-misc-add-the-Awinic-AW8697-haptic-driver.patch
   0020-power-supply-qcom_smbx-add-SMB5-support.patch
+  0021-usb-typec-mux-nb7vpq904m-fix-null-pointer-on-remove.patch
+  0022-usb-typec-mux-nb7vpq904m-stop-touching-chip-during-removal.patch
+  0023-usb-typec-mux-nb7vpq904m-probe-without-vcc-supply.patch
+  0024-dt-bindings-usb-onnn-nb7vpq904m-equalisation-properties.patch
+  0025-usb-typec-mux-nb7vpq904m-board-equalisation-settings.patch
 dts/
   sm8250-lenovo-tb9707f.dts
   sm8250-lenovo-tb9707f.dtsi
