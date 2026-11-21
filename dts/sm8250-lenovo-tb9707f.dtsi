@@ -8,6 +8,8 @@
 #include <dt-bindings/phy/phy.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include <dt-bindings/usb/pd.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
+#include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
 #include "sm8250.dtsi"
 #include "pm8150.dtsi"
 #include "pm8150b.dtsi"
@@ -51,6 +53,53 @@
 			stride = <(1600 * 4)>;
 			format = "a8r8g8b8";
 		};
+	};
+
+	/*
+	 * WCD9385 audio codec (the mainboard calls it a WCD9385, m18479).
+	 *
+	 * The driver reads the exact variant back from DIGITAL_EFUSE_REG_0 at
+	 * probe time (wcd938x.c:3031), so either compatible works; 9385 is
+	 * written because it is what the board has.
+	 *
+	 * gpio32 is the reset line and is free on this board (used gpios so far:
+	 * 0, 20, 21, 39, 61, 62, 75, 77).
+	 *
+	 * micbias values are the vendor's, converted from qcom,cdc-micbiasN-mv
+	 * (mV) to qcom,micbiasN-microvolt (uV). The names are NOT interchangeable:
+	 * wcd-common.c:38-49 reads "qcom,micbias%d-microvolt" and silently falls
+	 * back to the 1.8 V default when it is absent, so copying the vendor
+	 * property name would quietly power every mic from the wrong bias.
+	 *
+	 * This node must be a direct child of /, not of /chosen: the platform bus
+	 * only enumerates device nodes that sit under the root, and /chosen is a
+	 * container for boot parameters. It was first written inside /chosen by
+	 * mistake and the codec never appeared in /sys/bus/platform/devices.
+	 */
+	wcd938x: audio-codec {
+		compatible = "qcom,wcd9385-codec";
+
+		reset-gpios = <&tlmm 32 GPIO_ACTIVE_LOW>;
+
+		vdd-buck-supply = <&vreg_s4a_1p8>;
+		vdd-rxtx-supply = <&vreg_s4a_1p8>;
+		vdd-io-supply = <&vreg_s4a_1p8>;
+		vdd-mic-bias-supply = <&vreg_bob>;
+
+		qcom,micbias1-microvolt = <2750000>;
+		qcom,micbias2-microvolt = <2700000>;
+		qcom,micbias3-microvolt = <2750000>;
+		qcom,micbias4-microvolt = <1800000>;
+
+		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000 500000 500000 500000 500000>;
+		qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
+		qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
+
+		qcom,rx-device = <&wcd_rx>;
+		qcom,tx-device = <&wcd_tx>;
+
+		#sound-dai-cells = <1>;
+
 	};
 
 	/*
@@ -791,7 +840,7 @@
 					PDO_FIXED_USB_COMM |
 					PDO_FIXED_DATA_SWAP)
 			     PDO_FIXED(9000, 2000, 0)
-			     PDO_FIXED(12000, 1500, 0)>; /* vendor dtbo:458 是 5V/3A+9V/3A+12V/2.25A，但那依赖 SMB1396 电荷泵；本机无泵，取保守值。PDO 之间不能写逗号。见 the development record/46 */
+			     PDO_FIXED(12000, 1500, 0)>; /* vendor dtbo:458 has 5V/3A+9V/3A+12V/2.25A but that assumes the SMB1396 pump; no pump here, so conservative: 12V at 1.5A = 18W. PDO entries are cell lists: no commas between them. See the development record */
 
 		ports {
 			#address-cells = <1>;
@@ -802,6 +851,22 @@
 
 				pm8150b_hs_in: endpoint {
 					remote-endpoint = <&usb_1_dwc3_hs_out>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				pm8150b_typec_mux_in: endpoint {
+					remote-endpoint = <&redriver_usb_con_ss>;
+				};
+			};
+
+			port@2 {
+				reg = <2>;
+
+				pm8150b_typec_sbu_out: endpoint {
+					remote-endpoint = <&redriver_usb_con_sbu>;
 				};
 			};
 		};
@@ -882,21 +947,33 @@
 };
 
 &usb_1 {
-	/* USB 2.0 only */
-	qcom,select-utmi-as-pipe-clk;
+	/*
+	 * 这里曾写 qcom,select-utmi-as-pipe-clk（早期只开 USB2 时的遗留）。
+	 * dwc3-qcom.c:678-683：该属性声明“没有 SSPHY，只跑 HS/FS/LS”，
+	 * 会让 wrapper 不用 SS PHY 的 pipe clock，SS 不可能训练。
+	 * 本机有 ssphy@88e8000，故删除。
+	 */
 	status = "okay";
 };
 
 &usb_1_dwc3 {
 	dr_mode = "otg";
-	maximum-speed = "high-speed";
-	/* Remove USB3 phy */
-	phys = <&usb_1_hsphy>;
-	phy-names = "usb2-phy";
+	/* 恢复上游的两路 phy（USB2 + USB3/DP combo），上游 sm8250.dtsi:4242 本来就有；
+	 * 之前从 elish 抄来的 "Remove USB3 phy" 对本机不成立（vendor 有 ssphy@88e8000 + 两颗 redriver）。
+	 * 参考板 qrb5165-rb5.dts:675/1424。 */
 	usb-role-switch;
 	role-switch-default-mode = "peripheral";
 };
 
+&usb_1_qmpphy {
+	status = "okay";
+	vdda-phy-supply = <&vreg_l18a_0p9>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+};
+
+&usb_1_qmpphy_out {
+	remote-endpoint = <&redriver_phy_con_ss>;
+};
 &usb_1_hsphy {
 	vdda-pll-supply = <&vreg_l5a_0p88>;
 	vdda18-supply = <&vreg_l12a_1p8>;
@@ -925,7 +1002,7 @@
 };
 
 /*
- * Y700 gen1 是 SM8250-AC（骁龙 870），Prime 核最高 3.1872 GHz。
+ * TB-9707F 是 SM8250-AC（骁龙 870），Prime 核最高 3.1872 GHz。
  * 上游 sm8250.dtsi 的 cpu7_opp_table 是给骁龙 865 写的（最高 3091200000），
  * 而 qcom-cpufreq-hw 只「调整」DT 里已存在的档位（dev_pm_opp_adjust_voltage），
  * 不会新增 ⇒ 硬件 LUT 报的 3187200 因 DT 缺项被标 CPUFREQ_ENTRY_INVALID。
@@ -1019,6 +1096,673 @@
 	rtc@6000 {
 		nvmem-cells = <&rtc_offset>;
 		nvmem-cell-names = "offset";
+	};
+};
+
+/*
+ * Touch: the NT36523 TDDI's touch half on QUPv3 SE14 (spi@880000).
+ *
+ * Vendor DT node spi@880000/novatek@0: "novatek,NVT-ts-spi", reg 0,
+ * 15 MHz (0xe4e1c0), novatek,irq-gpio tlmm 39, pen-support + wgp-stylus,
+ * swrst-n8-addr 0x3f0fe, spi-rd-fast-addr 0x3f310, panel = the NT36523
+ * panel. No reset gpio, no supply property, no interrupts property.
+ */
+&tlmm {
+	/*
+	 * Vendor DT, qupv3_se14_spi_active: gpio40=clk 41=mosi 42=miso 43=cs,
+	 * function "qup14", drive-strength 6, bias-disable.
+	 */
+	ts_spi14_default: ts-spi14-default-state {
+		pins = "gpio40", "gpio41", "gpio42", "gpio43";
+		function = "qup14";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	/*
+	 * Vendor DT: novatek,irq-gpio = <&tlmm 39 0x2001>.
+	 * There is no touch reset line anywhere in the vendor DT.
+	 */
+	ts_irq_state: ts-irq-state {
+		pins = "gpio39";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	/*
+	 * SD card slot pins.
+	 *
+	 * Vendor DT defines these in its own pinctrl node (symbols
+	 * sdc2_clk_on / sdc2_cmd_on / sdc2_data_on and their _off twins);
+	 * upstream sm8250.dtsi only ships the sleep state, so the active
+	 * state has to live in the board file. The three pin *groups* are
+	 * SDC pingroups in pinctrl-sm8250.c (sdc2_clk=181, sdc2_cmd=182,
+	 * sdc2_data=183, all in the 0xb7000 register block), and are
+	 * addressed by name, not by gpio number.
+	 *
+	 * Values are the vendor's: clk 16 mA / bias-disable, cmd and data
+	 * 16 mA / bias-pull-up.
+	 */
+	sdc2_default_state: sdc2-default-state {
+		clk-pins {
+			pins = "sdc2_clk";
+			bias-disable;
+			drive-strength = <16>;
+		};
+
+		cmd-pins {
+			pins = "sdc2_cmd";
+			bias-pull-up;
+			drive-strength = <16>;
+		};
+
+		data-pins {
+			pins = "sdc2_data";
+			bias-pull-up;
+			drive-strength = <16>;
+		};
+	};
+
+	/* vendor storage_cd: tlmm 77 as gpio, pull-up, 2 mA */
+	sdc2_card_det_n: sdc2-card-det-n-state {
+		pins = "gpio77";
+		function = "gpio";
+		bias-pull-up;
+		drive-strength = <2>;
+	};
+};
+
+&spi14 {
+	status = "okay";
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&ts_spi14_default>, <&ts_irq_state>;
+
+	touchscreen@0 {
+		compatible = "novatek,NVT-ts-spi";
+		reg = <0>;
+
+		spi-max-frequency = <15000000>;
+
+		irq-gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
+
+		touchscreen-size-x = <1600>;
+		touchscreen-size-y = <2560>;
+
+		/* Our dumped vendor blob: /lib/firmware/novatek/nt36523.bin */
+		firmware-name = "novatek/nt36523.bin";
+
+		novatek,pen-support;
+		novatek,wgp-stylus;
+
+		novatek,swrst-n8-addr = <0x3f0fe>;
+		novatek,spi-rd-fast-addr = <0x3f310>;
+
+		/*
+		 * Panel follower is required, not optional.
+		 *
+		 * The touch controller lives inside the NT36523 display driver IC,
+		 * so it shares the panel's rails (vddio / vdd / lab / ibb).  When
+		 * the panel is unprepared those rails are switched off and the
+		 * touch MCU loses the firmware downloaded into its RAM.  The only
+		 * code that puts it back is nvt_ts_resume() ->
+		 * nvt_update_firmware(), and that path is entered through the
+		 * panel follower callbacks.  Without this property
+		 * drm_is_panel_follower() returns false, the callback is never
+		 * registered, and the controller stays uninitialised after the
+		 * first blank: fixed out-of-range coordinates, no real touches.
+		 *
+		 * The probe no longer blocks waiting for ts->panel_on, so adding
+		 * the property back does not reintroduce the -EPROBE_DEFER loop.
+		 */
+		panel = <&display_panel>;
+	};
+};
+
+/*
+ * Haptics: two Awinic AW869x on separate GENI I2C buses.
+ *
+ * Vendor DT (dtbo fragment@66 / fragment@67) puts the right motor on
+ * qupv3_se16_i2c (0x888000) at 0x5a and the left one on qupv3_se17_i2c
+ * (0x88c000) at 0x5b.  Both are marked disabled in the vendor DT and
+ * neither bus is enabled in ours yet, so nothing on them has been probed
+ * on hardware.  They are enabled here without child nodes first: the next
+ * step is an I2C scan to find out whether anything answers at 0x5a/0x5b.
+ *
+ * Pinctrl comes from sm8250.dtsi (gpio48/49 = qup16, gpio52/53 = qup17),
+ * which matches the vendor qupv3_se16/17_i2c_active states exactly.
+ */
+&i2c16 {
+	status = "okay";
+
+	/*
+	 * TOP motor (AW8697 #1, i2c-16 @0x5a) -- the one at the camera end.
+	 *
+	 * Naming: TB-9707F is a portrait tablet and its two motors sit on the
+	 * two SHORT edges, so "left/right" would be meaningless here.  The
+	 * stock dtbo calls this one `haptic_hv_r`, but that is a stock label,
+	 * not a physical side.  Measured 2026-11-13: firing 0x5a buzzes the
+	 * camera end, firing 0x5b buzzes the charging-port end.
+	 *
+	 * reset-gpio gpio61 is shared with the bottom chip; irq-gpio gpio26 is
+	 * unconnected in this design (the vendor driver polls, mainline
+	 * aw8697.c only warns when the IRQ is missing).
+	 *
+	 * All aw8697_vib_* values below are the stock TB-9707F parameters,
+	 * read out of the raw FDT of the stock dtbo.img entry 0 with
+	 * a read-only FDT dump -- NOT from the xaga reference board.  The two
+	 * boards differ on bst_vol (stock 0x16/0x15/0x16 vs xaga 0x0e) and
+	 * tset (stock 0x12 vs xaga 0x1a); the rest happens to match.
+	 */
+	haptic_top: haptic@5a {
+		compatible = "awinic,aw8697";
+		reg = <0x5a>;
+		status = "okay";
+
+		reset-gpios = <&tlmm 61 GPIO_ACTIVE_HIGH>;
+
+		/* stock: mode = <1> (RAM mode, not RTP) */
+		aw8697_vib_mode = <1>;
+		/* stock: f0_cali_percent = <7>, f0_pre = <0x6a4>, f0_coeff = <0x104> */
+		aw8697_vib_f0_cali_percen = <7>;
+		aw8697_vib_f0_pre = <0x6a4>;
+		aw8697_vib_f0_coeff = <0x104>;
+		/* stock: f0_trace_parameter = <0x09 0x03 0x01 0x1f> */
+		aw8697_vib_f0_trace_parameter = <0x09 0x03 0x01 0x1f>;
+		/* stock: bemf_config = <0x00 0x08 0x03 0xf8> */
+		aw8697_vib_bemf_config = <0x00 0x08 0x03 0xf8>;
+
+		/* stock: cont_drv_lev = 0x69, cont_drv_lvl_ov = 0x7d */
+		aw8697_vib_cont_drv_lev = <0x69>;
+		aw8697_vib_cont_drv_lvl_ov = <0x7d>;
+		aw8697_vib_cont_td = <0x9a>;
+		aw8697_vib_cont_zc_thr = <0xff1>;
+		aw8697_vib_cont_num_brk = <3>;
+
+		/* stock: tset = 0x12 (xaga uses 0x1a -- do not copy that here) */
+		aw8697_vib_tset = <0x12>;
+		aw8697_vib_r_spare = <0x68>;
+		/* stock: bstdbg = <0x30 0xeb 0xd4 0x00 0x00 0x00> */
+		aw8697_vib_bstdbg = <0x30 0xeb 0xd4 0x00 0x00 0x00>;
+
+		/*
+		 * stock: max_bst_vol = 0x1f for AW8697 (0x3f is the AW869xx
+		 * value, 0x7f the AW8692x one -- this board's chip answers
+		 * 0x97 at reg 0x00, so the 0x1f set applies).
+		 * stock bst_vol_default = 0x16, bst_vol_ram = 0x16,
+		 * bst_vol_rtp = 0x15.
+		 */
+		aw8697_vib_bst_vol_default = <0x16>;
+		aw8697_vib_bst_vol_ram = <0x16>;
+		aw8697_vib_bst_vol_rtp = <0x15>;
+
+		/* stock: trig_config, 3 groups of 5 */
+		aw8697_vib_trig_config = <0x01 0x00 0x01 0x01 0x01
+					  0x02 0x00 0x00 0x01 0x00
+					  0x00 0x01 0x00 0x02 0x00>;
+
+		/* stock: the RAM firmware carries effects 0..9 */
+		vib_effect_id_boundary = <0x0a>;
+		vib_effect_max = <0xc5>;
+	};
+};
+
+&i2c17 {
+	status = "okay";
+
+	/*
+	 * BOTTOM motor (AW8697 #2, i2c-17 @0x5b) -- the one at the charging
+	 * port end.  See the note above about why the labels are top/bottom
+	 * instead of the stock `haptic_hv_l` / `haptic_hv_r`.
+	 *
+	 * Shares reset with the top chip: both sit behind gpio61, so this
+	 * node carries the empty `share-reset;` marker and the driver leaves
+	 * the line alone here (it is already driven high by the pinctrl
+	 * default state).  Without the marker the second devm_gpiod_get()
+	 * would be refused and probe would defer forever.
+	 */
+	haptic_bottom: haptic@5b {
+		compatible = "awinic,aw8697";
+		reg = <0x5b>;
+		status = "okay";
+
+		reset-gpios = <&tlmm 61 GPIO_ACTIVE_HIGH>;
+		/* stock: empty `share_reset;` marker -- only one chip on
+		 * this line performs the hardware reset */
+		share-reset;
+
+		aw8697_vib_mode = <1>;
+		aw8697_vib_f0_cali_percen = <7>;
+		aw8697_vib_f0_pre = <0x6a4>;
+		aw8697_vib_f0_coeff = <0x104>;
+		aw8697_vib_f0_trace_parameter = <0x09 0x03 0x01 0x1f>;
+		aw8697_vib_bemf_config = <0x00 0x08 0x03 0xf8>;
+
+		aw8697_vib_cont_drv_lev = <0x69>;
+		aw8697_vib_cont_drv_lvl_ov = <0x7d>;
+		aw8697_vib_cont_td = <0x9a>;
+		aw8697_vib_cont_zc_thr = <0xff1>;
+		aw8697_vib_cont_num_brk = <3>;
+
+		aw8697_vib_tset = <0x12>;
+		aw8697_vib_r_spare = <0x68>;
+		aw8697_vib_bstdbg = <0x30 0xeb 0xd4 0x00 0x00 0x00>;
+
+		aw8697_vib_bst_vol_default = <0x16>;
+		aw8697_vib_bst_vol_ram = <0x16>;
+		aw8697_vib_bst_vol_rtp = <0x15>;
+
+		aw8697_vib_trig_config = <0x01 0x00 0x01 0x01 0x01
+					  0x02 0x00 0x00 0x01 0x00
+					  0x00 0x01 0x00 0x02 0x00>;
+
+		/* the firmware only carries one effect range; keep the ids
+		 * below the right chip's boundary so both stay RAM effects */
+		vib_effect_id_boundary = <0x0a>;
+		vib_effect_max = <0xc5>;
+	};
+};
+
+
+/*
+ * microSD slot on SDC2.
+ *
+ * Vendor DTBO fragment@87 declares the node as:
+ *   vdd-supply       -> pm8150a_l9  (labelled vreg_l9c_2p9 here)
+ *                       qcom,vdd-voltage-level    = <0x2d0370 0x2d2a80>
+ *                       qcom,vdd-current-level    = <0xc8 0xc3500>
+ *   vdd-io-supply    -> pm8150a_l6  (labelled vreg_l6c_2p9 here)
+ *                       qcom,vdd-io-voltage-level = <0x1b9680 0x2d2a80>
+ *                       qcom,vdd-io-current-level = <0xc8 0x55f0>
+ *   pinctrl-names    = "active", "sleep"     (four entries each: the three
+ *                       SDC pin groups plus the card-detect line)
+ *   cd-gpios         = <&tlmm 0x4d 0x1>     -> tlmm 77, GPIO_ACTIVE_LOW
+ *   status           = "ok"
+ *
+ * The qcom,*-voltage-level / -current-level pairs are vendor clock-scaling
+ * hints read by the downstream sdhci-msm; mainline derives the same numbers
+ * from mmc->ios, so they are dropped. Everything else is kept 1:1.
+ *
+ * sdhci-msm calls pinctrl_pm_select_default_state() / _sleep_state(), so the
+ * state names must be exactly "default" and "sleep"; the vendor's "active"
+ * would be ignored.
+ */
+&sdhc_2 {
+	status = "okay";
+
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc2_default_state>, <&sdc2_card_det_n>;
+	pinctrl-1 = <&sdc2_sleep_state>, <&sdc2_card_det_n>;
+
+	vmmc-supply = <&vreg_l9c_2p9>;
+	vqmmc-supply = <&vreg_l6c_2p9>;
+
+	cd-gpios = <&tlmm 77 GPIO_ACTIVE_LOW>;
+	bus-width = <4>;
+	no-sdio;
+	no-mmc;
+};
+
+/*
+ * Audio: WCD9385 on SoundWire RX/TX macros, plus the VA macro's DMIC path.
+ *
+ * The RX/TX SoundWire controllers and their macros are all "disabled" in
+ * sm8250.dtsi; each has to be turned on by the board.
+ *
+ * DAI links mirror sm8250-mtp.dts. WSA is deliberately absent: the vendor
+ * DTBO defines wsa-macro and four wsa881x nodes but leaves the macro
+ * "disabled" (fragment@49, line 6751) and sets qcom,wsa-max-devs = <0>.
+ * This board's speakers are two CS35L45 amplifiers on i2c@a94000, driven over
+ * PRIMARY_MI2S. They are a required part of the audio subsystem, not an
+ * optional extra -- this device is a tablet and headphones alone do not cover
+ * playback. The speaker DAI link is the next step; it is missing here only
+ * because the CS35L45 driver is not compiled into this image yet.
+ */
+&rxmacro {
+	status = "okay";
+};
+
+&txmacro {
+	status = "okay";
+};
+
+&vamacro {
+	status = "okay";
+};
+
+&swr1 {
+	status = "okay";
+
+	/*
+	 * SoC 默认数组是下游值（port1 = 0x01 → 2 bits/sample），
+	 * 与 16-bit PCM 不符，会让 DP1 只传 2 位导致严重失真。
+	 * 按 PCM 位宽覆盖：value = bits - 1。
+	 */
+	qcom,ports-word-length = /bits/ 8 <0x0f 0x0f 0x0f 0xff 0xff>;
+
+	wcd_rx: wcd9385-rx@0,4 {
+		compatible = "sdw20217010d00";
+		reg = <0 4>;
+		qcom,rx-port-mapping = <1 2 3 4 5>;
+	};
+};
+
+&swr2 {
+	status = "okay";
+
+	wcd_tx: wcd9385-tx@0,3 {
+		compatible = "sdw20217010d00";
+		reg = <0 3>;
+		qcom,tx-port-mapping = <2 3 4 5>;
+	};
+};
+
+&tlmm {
+	wcd938x_reset_default: wcd938x-reset-default-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <16>;
+		output-high;
+	};
+
+	wcd938x_reset_sleep: wcd938x-reset-sleep-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+		output-low;
+	};
+};
+
+&sound {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pri_mi2s_active>;
+	compatible = "qcom,sm8250-sndcard";
+	model = "Lenovo Legion Y700 - TB-9707F";
+
+	audio-routing =
+		"IN1_HPHL", "HPHL_OUT",
+		"IN2_HPHR", "HPHR_OUT",
+		"AMIC1", "MIC BIAS1",
+		"AMIC2", "MIC BIAS2",
+		"AMIC3", "MIC BIAS3",
+		"AMIC4", "MIC BIAS3",
+		"AMIC5", "MIC BIAS4",
+		"TX SWR_ADC0", "ADC1_OUTPUT",
+		"TX SWR_ADC1", "ADC2_OUTPUT",
+		"TX SWR_ADC2", "ADC3_OUTPUT",
+		"TX SWR_ADC3", "ADC4_OUTPUT",
+		"TX SWR_DMIC0", "DMIC1_OUTPUT",
+		"TX SWR_DMIC1", "DMIC2_OUTPUT",
+		"TX SWR_DMIC2", "DMIC3_OUTPUT",
+		"TX SWR_DMIC3", "DMIC4_OUTPUT",
+		"TX SWR_DMIC4", "DMIC5_OUTPUT",
+		"TX SWR_DMIC5", "DMIC6_OUTPUT",
+		"TX SWR_DMIC6", "DMIC7_OUTPUT",
+		"TX SWR_DMIC7", "DMIC8_OUTPUT",
+		"Headphone Jack", "HPHL",
+		"Headphone Jack", "HPHR";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	mm3-dai-link {
+		link-name = "MultiMedia3";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
+	wcd-playback-dai-link {
+		link-name = "WCD Playback";
+		no-pcm;
+		cpu {
+			sound-dai = <&q6afedai RX_CODEC_DMA_RX_0>;
+		};
+
+		codec {
+			sound-dai = <&wcd938x 0>, <&swr1 0>, <&rxmacro 0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	wcd-capture-dai-link {
+		link-name = "WCD Capture";
+		no-pcm;
+		cpu {
+			sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
+		};
+
+		codec {
+			sound-dai = <&wcd938x 1>, <&swr2 0>, <&txmacro 0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	va-capture-dai-link {
+		link-name = "VA Capture";
+		no-pcm;
+		cpu {
+			sound-dai = <&q6afedai VA_CODEC_DMA_TX_0>;
+		};
+
+		codec {
+			sound-dai = <&vamacro 0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+	cs35l45-playback-dai-link {
+		link-name = "CS35L45 Playback";
+		no-pcm;
+		cpu {
+			sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+		};
+
+		codec {
+			sound-dai = <&cs35l45_1 0>, <&cs35l45_2 0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+};
+
+/*
+ * The q6asm-dai driver sizes its DAI array with
+ * of_get_child_count(dev->of_node) and gives up with "No dais found in DT"
+ * when the node has none (q6asm-dai.c:1260). sm8250.dtsi declares the dais
+ * container with no children, so every board has to fill them in.
+ *
+ * qrb5165-rb5.dts:969 carries exactly these three. sm8250-mtp.dts only
+ * references &q6asmdai in its DAI links and never declares the children,
+ * so its own audio cannot register either -- which is why this table had to
+ * come from rb5 and not from the MTP board next to it.
+ */
+&q6asmdai {
+	/*
+	 * Keep the iommus property sm8250.dtsi gives this node.
+	 *
+	 * It was dropped here for a while, and that was a mistake: without it
+	 * q6asm-dai.c:1336 sets sid = -1 and hands the DSP the raw DMA
+	 * address, which is not the configuration any other board runs, so
+	 * nothing measured on this board stayed comparable to upstream.
+	 *
+	 * q6asm-dai.c:462-467 still builds the address as
+	 *
+	 *     phys = dma_buffer.addr | (pdata->sid << 32)
+	 *
+	 * so the sid lands in the upper word. Whether the ADSP honours or
+	 * ignores that word is what this board is here to find out; it is not
+	 * something the device tree gets to paper over.
+	 */
+
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
+
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
+
+	dai@2 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+	};
+};
+
+&tlmm {
+	cs35l45_reset_default: cs35l45-reset-default-state {
+		pins = "gpio131";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		output-high;
+	};
+
+	cs35l45_irq_default: cs35l45-irq-default-state {
+		pins = "gpio68";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		input-enable;
+	};
+
+};
+
+/*
+ * Two CS35L45 speaker amplifiers on qupv3_se4_i2c (i2c@990000).
+ * Audio path is PRIMARY_MI2S RX (vendor DTBO fragment@73); DAI link not yet added.
+ * vdd-a = S4A is confirmed by the DTBO __fixups__ table (label S4A on VA-supply).
+ * vdd-batt = vph_pwr is a placeholder: the vendor DT declares only VA-supply,
+ * so the real VDD_BATT rail is still unverified.
+ */
+&i2c4 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	cs35l45_1: speaker@30 {
+		compatible = "cirrus,cs35l45";
+		reg = <0x30>;
+		sound-name-prefix = "SPK1";
+		#sound-dai-cells = <1>;
+		reset-gpios = <&tlmm 131 GPIO_ACTIVE_HIGH>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <68 IRQ_TYPE_EDGE_BOTH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs35l45_reset_default &cs35l45_irq_default>;
+		vdd-a-supply = <&vreg_s4a_1p8>;
+		vdd-batt-supply = <&vph_pwr>;
+		cirrus,asp-sdout-hiz-ctrl = <3>;
+		cirrus,firmware-uid = "spk1";
+	};
+
+	cs35l45_2: speaker@31 {
+		compatible = "cirrus,cs35l45";
+		reg = <0x31>;
+		sound-name-prefix = "SPK2";
+		#sound-dai-cells = <1>;
+		reset-gpios = <&tlmm 131 GPIO_ACTIVE_HIGH>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <68 IRQ_TYPE_EDGE_BOTH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs35l45_reset_default &cs35l45_irq_default>;
+		vdd-a-supply = <&vreg_s4a_1p8>;
+		vdd-batt-supply = <&vph_pwr>;
+		cirrus,asp-sdout-hiz-ctrl = <3>;
+		cirrus,firmware-uid = "spk2";
+	};
+
+	/*
+	 * USB3 SuperSpeed retimer/redriver (onnn nb7vpq904m, vendor calls it
+	 * "onnn,redriver" at the same address). 0x19 answers on this bus already,
+	 * so the 1.8 V rail is up and vcc-supply can stay unset (driver uses
+	 * devm_regulator_get_optional). Port map copied from qrb5165-rb5.dts:625-672:
+	 * port0 -> connector SS pins, port1 -> SoC combo phy, port2 -> SBU.
+	 */
+	typec-mux@19 {
+		compatible = "onnn,nb7vpq904m";
+		reg = <0x19>;
+
+		retimer-switch;
+		orientation-switch;
+
+		/*
+		 * 均衡/增益取 vendor DTBO 标定值（dtbo_lenovo.dts:9065-9068 的
+		 * eq / flat-gain / output-comp / loss-match）。vendor 的第二组
+		 * flat-gain（0x030300）会把 A/D 置 0，实测反向会退到 480M，故不用。
+		 * 驱动默认值（eq 4/4/4/4、flat-gain 3/1/1/3、loss-match 1/3/3/1）
+		 * 在本机经扩展均时信号余量不足：反向只能训练到 480M。见 the development record。
+		 * 通道顺序 A B C D；字段宽度 eq 3bit、flat-gain/loss-match/output-comp 2bit。
+		 */
+		onnn,eq = /bits/ 8 <4 6 6 4>;
+		onnn,flat-gain = /bits/ 8 <2 3 3 2>;
+		onnn,loss-match = /bits/ 8 <3 3 3 3>;
+		onnn,output-comp = /bits/ 8 <3 3 3 3>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				redriver_usb_con_ss: endpoint {
+					remote-endpoint = <&pm8150b_typec_mux_in>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				redriver_phy_con_ss: endpoint {
+					remote-endpoint = <&usb_1_qmpphy_out>;
+					data-lanes = <0 1 2 3>;
+				};
+			};
+
+			port@2 {
+				reg = <2>;
+
+				redriver_usb_con_sbu: endpoint {
+					remote-endpoint = <&pm8150b_typec_sbu_out>;
+				};
+			};
+		};
+	};
+};
+
+/*
+ * PRIMARY_MI2S RX feeds both CS35L45 speaker amplifiers.
+ * Vendor DTBO fragment@73 sets qcom,tdm-audio-intf = <0>, i.e. plain I2S.
+ * q6afe_i2s_port_prepare() rejects sd_line_mask == 0 with -EINVAL,
+ * so the child node must assign one data line.
+ */
+&q6afedai {
+	dai@16 {
+		reg = <PRIMARY_MI2S_RX>;
+		/* vendor fragment@70: qcom,msm-mi2s-rx-lines = <2>, i.e. data line 1 */
+		qcom,sd-lines = <1>;
 	};
 };
 
