@@ -69,6 +69,10 @@ patches/
   0023-usb-typec-mux-nb7vpq904m-probe-without-vcc-supply.patch
   0024-dt-bindings-usb-onnn-nb7vpq904m-equalisation-properties.patch
   0025-usb-typec-mux-nb7vpq904m-board-equalisation-settings.patch
+  # 0021 (client data on remove): an equivalent fix was already posted upstream by
+  # Chaz Bailey via syzbot, so this copy stays local and is not part of the series
+  # we would send. 0025 gained a dev_err on every EINVAL path and its helper was
+  # renamed parse_equaliser_prop after review; 0021/0022 carry Fixes:/Cc: stable.
 dts/
   sm8250-lenovo-tb9707f.dts
   sm8250-lenovo-tb9707f.dtsi
