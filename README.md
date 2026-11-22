@@ -342,3 +342,15 @@ themselves are kernel code and follow the Linux kernel license. See
 
 See [`docs/hardware.md`](docs/hardware.md) for the board facts and
 [`docs/bringup.md`](docs/bringup.md) for what actually made the display work.
+
+## Upstream scope
+
+Not every patch here is meant to go upstream. Three classes:
+
+| Class | Examples | Rule |
+|---|---|---|
+| Upstream candidates | driver fixes with a generic defect (0005/0007/0008/0010 DSI, 0022–0025 typec mux) | must pass `checkpatch`, carry `Fixes:` where it is a bug, and be self-contained |
+| Board / machine specific | everything under `dts/`, 0001–0004 (embedded DTB, memory node, `__fdt_pointer` swap), 0013 panel node | stays local. The `setup.c` DT swap and the `y700-dtb.dtb` build product are on purpose: this machine boots with the vendor DT from ABL and has no upstream board port. Reviewers must not "fix" them into generic code |
+| Local bring-up scaffolding | temporary `regulator-always-on`, debug prints, `/run` modules | never leaves the bring-up workspace |
+
+Reviewing a local-only patch for upstream style is wasted work; review it for correctness only.
