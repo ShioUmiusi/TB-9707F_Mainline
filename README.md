@@ -21,9 +21,9 @@ Verified on the device unless marked otherwise.
 | Fuel gauge | TI BQ27Z561 on i2c-15 | works |
 | Charger (read) | PM8150B SMB5 | read-only; write paths gated off by default |
 | Fast charge | SMB1396 x2 | not supported, no driver anywhere |
-| Type-C / VBUS | PM8150B typec | not working, probe defers (-EPROBE_DEFER) |
-| USB gadget | dwc3, CDC-ACM console on ttyGS0 | works |
-| USB host / OTG | dwc3 | not working, DT pins it to peripheral |
+| Type-C / VBUS | PM8150B typec | works: port0 present, data_role/power_role readable; PD negotiation still source-limited |
+| USB gadget | dwc3, CDC-ACM console on ttyGS0 | works; SuperSpeed (10G) after the PHY/mux patches below |
+| USB host / OTG | dwc3 | works: host mode enumerates a USB3 SSD at 10G (272 MB/s dd); OTG role switch needs a PD source |
 | Wi-Fi | QCA6391 over PCIe | works |
 | Bluetooth | QCA6391 over UART | works |
 | CPU cpufreq | qcom-cpufreq-hw | works |
@@ -35,7 +35,7 @@ Verified on the device unless marked otherwise.
 | Audio | CS35L45 x2 + WCD9385 | not working, needs a topology file |
 | Vibrator | two AW8697, i2c16 @0x5a and i2c17 @0x5b | works; needs `aw8697_haptic.bin` in /lib/firmware |
 | Sensors | inside SLPI firmware | not working, no DT nodes |
-| Camera | camss | not working, no sensor on the board file |
+| Camera | camss + OV13B10 (rear) | camss enumerates (media0, video2-15); sensor driver needs a DT-mode patch and the CCI bus still does not answer |
 | Hall sensor | GPIO | not ported |
 
 This series covers the display, the early console, the charger (read path plus SMB5 control:
