@@ -62,6 +62,7 @@ Back up the stock `boot_a` before flashing.
 - Flashing a non-stock kernel voids the warranty and can leave the device unbootable or lose data.
 - Provided as is, without warranty of any kind. Use at your own risk.
 - Check your local law and warranty terms before flashing, and keep a restorable stock image.
+- Prerequisite: an unlocked bootloader (unlocking wipes the device, may void the warranty, and needs an unlock file requested from the vendor's service). Do not flash a locked device.
 
 ## Acknowledgements
 - [Cirrus CS35L45 driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/sound/soc/codecs/cs35l45.c)

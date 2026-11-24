@@ -62,6 +62,7 @@ fastboot --set-active=a && fastboot flash boot_a out/boot.img && fastboot reboot
 - 刷写非原厂内核会使保修失效，并可能导致设备无法开机、数据丢失。
 - 软件按「现状」提供，不附带任何明示或暗示担保；使用风险由使用者承担。
 - 刷写前自行确认所在地区的法律与保修条款，并保留可回刷的原厂镜像。
+- 设备前提：bootloader 必须已解锁（解锁会清空数据、可能失去保修，且需在 Android 侧申请解锁文件）；未解锁的设备不要尝试刷写。
 
 ## 致谢
 - [Cirrus CS35L45 驱动](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/sound/soc/codecs/cs35l45.c)
