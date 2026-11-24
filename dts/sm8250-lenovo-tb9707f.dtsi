@@ -840,7 +840,7 @@
 					PDO_FIXED_USB_COMM |
 					PDO_FIXED_DATA_SWAP)
 			     PDO_FIXED(9000, 2000, 0)
-			     PDO_FIXED(12000, 1500, 0)>; /* vendor dtbo:458 has 5V/3A+9V/3A+12V/2.25A but that assumes the SMB1396 pump; no pump here, so conservative: 12V at 1.5A = 18W. PDO entries are cell lists: no commas between them. See the development record */
+			     PDO_FIXED(12000, 1500, 0)>; /* vendor dtbo:458 has 5V/3A+9V/3A+12V/2.25A but that assumes the SMB1396 pump; no pump here, so conservative: 12V at 1.5A = 18W. PDO entries are cell lists: no commas between them. */
 
 		ports {
 			#address-cells = <1>;
@@ -1250,8 +1250,8 @@
 	 * aw8697.c only warns when the IRQ is missing).
 	 *
 	 * All aw8697_vib_* values below are the stock TB-9707F parameters,
-	 * read out of the raw FDT of the stock dtbo.img entry 0 with
-	 * a read-only FDT dump -- NOT from the xaga reference board.  The two
+	 * read out of the raw FDT of the stock dtbo.img entry 0 -- NOT from the
+	 * xaga reference board.  The two
 	 * boards differ on bst_vol (stock 0x16/0x15/0x16 vs xaga 0x0e) and
 	 * tset (stock 0x12 vs xaga 0x1a); the rest happens to match.
 	 */
@@ -1712,7 +1712,7 @@
 		 * eq / flat-gain / output-comp / loss-match）。vendor 的第二组
 		 * flat-gain（0x030300）会把 A/D 置 0，实测反向会退到 480M，故不用。
 		 * 驱动默认值（eq 4/4/4/4、flat-gain 3/1/1/3、loss-match 1/3/3/1）
-		 * 在本机经扩展均时信号余量不足：反向只能训练到 480M。见 the development record。
+		 * 在本机经扩展均时信号余量不足：反向只能训练到 480M。见提交说明。
 		 * 通道顺序 A B C D；字段宽度 eq 3bit、flat-gain/loss-match/output-comp 2bit。
 		 */
 		onnn,eq = /bits/ 8 <4 6 6 4>;
@@ -1917,8 +1917,8 @@
 	 * aw8697.c only warns when the IRQ is missing).
 	 *
 	 * All aw8697_vib_* values below are the stock TB-9707F parameters,
-	 * read out of the raw FDT of the stock dtbo.img entry 0 with
-	 * a read-only FDT dump -- NOT from the xaga reference board.  The two
+	 * read out of the raw FDT of the stock dtbo.img entry 0 -- NOT from the
+	 * xaga reference board.  The two
 	 * boards differ on bst_vol (stock 0x16/0x15/0x16 vs xaga 0x0e) and
 	 * tset (stock 0x12 vs xaga 0x1a); the rest happens to match.
 	 */
