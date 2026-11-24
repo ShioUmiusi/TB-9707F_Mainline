@@ -1,3 +1,6 @@
+# Local agent/tooling scratch
+.agent/
+
 # Build products of the embedded-DTB shim (see README, "Building")
 arch/arm64/kernel/y700-dtb.dtb
 

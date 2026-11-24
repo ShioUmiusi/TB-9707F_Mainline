@@ -53,6 +53,6 @@ md5sum build/arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dtb
 
 ## 硬件事实的来源
 
-所有值都以**原厂 DT** 为准，反编译产物在
-`<local dev tree, not published>`。从 elish（小米 Pad 5 Pro）抄来的东西
-登记在 `docs/elish-audit.md`，其中大部分已在旧 0016 里删掉。
+所有值都以**原厂 DT** 为准。反编译产物由构建者自己从原厂 `dtbo.img` 取得
+（切分 FDT 后 `dtc -I dtb -O dts`），**不随本仓库发布**。从 elish（小米 Pad 5 Pro）
+抄来的值逐条登记在项目文档的 elish 审计表里（不随仓库发布），其中大部分已在旧 0016 里删掉。
