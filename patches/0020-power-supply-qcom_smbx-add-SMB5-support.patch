@@ -322,7 +322,7 @@ Signed-off-by: YG <yg@tb9707f.local>
 +/*
 + * 只读模式：默认不碰任何充电寄存器。
 + * probe 里 SMB5 的 bring-up 会先 suspend USB 输入、关充电、再按 PMIC 表写限值，
-+ * 而本机的 ABL 现值从未被读出过（the development record）。在拿到那份对照表之前，
++ * 而本机的 ABL 现值从未被读出过。在拿到那份对照表之前，
 + * 这个模块只允许读：注册 power_supply、报告 online/current_max/usb_type。
 + * 打开 write_enable=1 才会执行 SMB5 的 setup 写序列。
 + */
@@ -359,7 +359,7 @@ Signed-off-by: YG <yg@tb9707f.local>
 +MODULE_PARM_DESC(fv_uv, "Override float voltage in uV (0 = use battery info)");
 +
 +/* 热闭环：按电池温度与 VBAT 收窄 FCC，>45C 时把浮充降到 4.20V。
-+ * 数据来源 the development record（表）与 52（原厂数值），速率 15s。 */
++ * 数据来源：SMB5 寄存器表与原厂数值，速率 15s。 */
 +static bool thermal_loop;
 +module_param(thermal_loop, bool, 0644);
 +MODULE_PARM_DESC(thermal_loop, "Closed-loop JEITA/step-chg on battery temperature");
