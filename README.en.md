@@ -64,6 +64,21 @@ Back up the stock `boot_a` before flashing.
 - Check your local law and warranty terms before flashing, and keep a restorable stock image.
 - Prerequisite: an unlocked bootloader (unlocking wipes the device, may void the warranty, and needs an unlock file requested from the vendor's service). Do not flash a locked device.
 
+## External sources and derived patches
+
+Several patches under `patches/` are not fully original; their provenance is listed here so reviewers can verify:
+
+| Patch | Nature | Source / author | Handling |
+|---|---|---|---|
+| 0021 | External author (predates us) | Chaz Bailey `<charles.s.bailey@gmail.com>`, USB list v2, 2026-10-16 | author and SoB kept, lore link added |
+| 0026 | External author | John Keeping `<jkeeping@inmusicbrands.com>`, 2025-07-10 RFC, dwc3 USB_ROLE_NONE | carried as-is, not our submission |
+| 0020 | Reworked from upstream | upstream "[PATCH v4 2/2] power: supply: qcom_smbx: add SMB5 support" (2026-08-20); init seq from vendor | rebased to 7.3.4 and reworked |
+| 0017 | Based on third-party project | driver from the armada-os TB321FU tree (same controller) | five board adaptations |
+| 0018 | Based on vendor | ported from the Android vendor driver | reworked for this board |
+| 0016 | Based on upstream + vendor | pmi8998 charger driver + vendor downstream init seq | reworked into this board's PM8150B driver |
+
+Also: the parameters in 0011/0012/0013 (nt36523 panel reset/power/init timing) and 0025 (nb7 equalisation values) come from the vendor DT/DTBO — code is original, only the values are sourced; 0027 (nb7 typec-mux registration) is an independent implementation, noting Neil Armstrong's 2024-06 v2 broadcast series as prior art (unmerged).
+
 ## Acknowledgements
 - [Cirrus CS35L45 driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/sound/soc/codecs/cs35l45.c)
 - [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc), [linux-msm/qbootctl](https://github.com/linux-msm/qbootctl)
