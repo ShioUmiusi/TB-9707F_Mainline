@@ -54,8 +54,8 @@ Back up the stock `boot_a` before flashing.
 | Thermal zones, fuel gauge, UFS, SD card, USB OTG host | works |
 | USB-C: role switching, SuperSpeed (incl. dock / reversed), redriver equalisation | works |
 | Rear camera OV13B10 + GT9768 VCM | WIP |
-| Front camera S5K4H7 | no driver |
-| SMB1396 charge pump | no driver; charging capped at ~9 V / 1 A |
+| Front camera S5K4H7 | WIP |
+| SMB1396 charge pump | WIP (charging capped at ~9 V / 1 A) |
 
 ## Disclaimer
 
