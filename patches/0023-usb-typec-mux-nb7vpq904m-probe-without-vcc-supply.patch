@@ -1,4 +1,4 @@
-From: YOUR NAME <YOUR@EMAIL>
+From: ShioUmiusi <i@seaslug.moe>
 Subject: [PATCH 3/5] usb: typec: mux: nb7vpq904m: probe without a described vcc supply
 
 
@@ -14,7 +14,7 @@ on I2C.
 Keep the pointer NULL when the supply is absent and skip the regulator
 calls, so that a supply that was never enabled is not disabled either.
 
-Signed-off-by: YOUR NAME <YOUR@EMAIL>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 diff --git a/drivers/usb/typec/mux/nb7vpq904m.c b/drivers/usb/typec/mux/nb7vpq904m.c
 index ff3d6f6..13f8fe0

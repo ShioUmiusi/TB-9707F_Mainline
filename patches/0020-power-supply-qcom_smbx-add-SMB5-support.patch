@@ -1,4 +1,4 @@
-From: YG <yg@tb9707f.local>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 21 Nov 2026 00:20:32 +0800
 Subject: [PATCH] power: supply: qcom_smbx: add SMB5 (PM8150B) support with a
  hardware-gated write path
@@ -30,7 +30,7 @@ Verified on the Lenovo Y700 (SM8250, PM8150B): 12 V negotiation, +0.94 A
 charging, bypass mode leaves the battery at 0 A, zero battery discharge
 under a 5.5 minute GPU load.
 
-Signed-off-by: YG <yg@tb9707f.local>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/power/supply/Kconfig     |   8 +++---
  drivers/power/supply/qcom_smbx.c |  1203

@@ -1,4 +1,4 @@
-From: YOUR NAME <YOUR@EMAIL>
+From: ShioUmiusi <i@seaslug.moe>
 Subject: [PATCH 4/5] dt-bindings: usb: onnn,nb7vpq904m: document equalisation properties
 
 
@@ -7,7 +7,7 @@ onnn,eq, onnn,flat-gain, onnn,output-comp and onnn,loss-match, plus a
 -reverse variant for each of them. A value of 0xff keeps the driver
 default for that port.
 
-Signed-off-by: YOUR NAME <YOUR@EMAIL>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 diff --git a/Documentation/devicetree/bindings/usb/onnn,nb7vpq904m.yaml b/Documentation/devicetree/bindings/usb/onnn,nb7vpq904m.yaml
 index 25fab5f..0e89290
