@@ -11,8 +11,7 @@ switch is fed and SuperSpeed mode changes are never applied.
 Prior art: Neil Armstrong posted "[PATCH v2 0/4] usb: typec-mux: broadcast
 typec state to next mux for ptn36502 & nb7vpq904m retimers" (2024-06)
 with the same goal through a different, unmerged mechanism.  This is an
-independent implementation kept for this board; see docs/reference/
-acknowledgements.md.
+independent implementation kept for this board.
 
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---

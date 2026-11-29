@@ -1,7 +1,7 @@
 From: John Keeping <jkeeping@inmusicbrands.com>
 Subject: [RFC/PATCH 1/2] usb: dwc3: disable for USB_ROLE_NONE
 
-[EXTERNAL PRIOR ART - external-carried for build; author John Keeping; NOT our upstream submission. See upstream/REFERENCE-external-dwc3-usb-role-none-john-keeping.md]
+[EXTERNAL PRIOR ART - external-carried for build; author John Keeping <jkeeping@inmusicbrands.com> (2025-07-10 RFC); NOT our upstream submission]
 
 When the phy is acting as a Type C mux it may need to reset when the
 cable direction changes, but not while DWC3 is using the connection.
