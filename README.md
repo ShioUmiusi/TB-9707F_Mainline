@@ -43,7 +43,7 @@ fastboot --set-active=a && fastboot flash boot_a out/boot.img && fastboot reboot
 
 | 子系统 | 状态 |
 |---|---|
-| 显示 1600×2560@120、DSI、背光 | 可用 |
+| 显示 1600×2560@120、DSI、背光 | 可用（已知罕见 DSI PLL 锁相位故障，约 0.04%，暂无法复现，不影响其它子系统） |
 | 触摸（NT36523） | 可用 |
 | GPU（Adreno 650，Turnip） | 可用 |
 | 视频硬解 | 可用 |
@@ -52,6 +52,7 @@ fastboot --set-active=a && fastboot flash boot_a out/boot.img && fastboot reboot
 | Wi-Fi、蓝牙 | 可用 |
 | 传感器（SLPI，经 fastrpc） | 可用 |
 | 温区、电量计、UFS、TF 卡、USB OTG 主机 | 可用 |
+| USB-C：角色切换、SuperSpeed（含扩展坞 / 反向）、redriver 均衡 | 可用 |
 | 后摄 OV13B10 + GT9768 VCM | 仅开发树，本仓未含 |
 | 前摄 S5K4H7 | 无驱动 |
 | SMB1396 电荷泵 | 无驱动；充电上限约 9 V / 1 A |
