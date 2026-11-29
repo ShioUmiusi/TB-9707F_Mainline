@@ -969,6 +969,8 @@
 	status = "okay";
 	vdda-phy-supply = <&vreg_l18a_0p9>;
 	vdda-pll-supply = <&vreg_l9a_1p2>;
+	mode-switch;
+	orientation-switch;
 };
 
 &usb_1_qmpphy_out {
