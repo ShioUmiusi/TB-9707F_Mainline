@@ -43,7 +43,7 @@ Back up the stock `boot_a` before flashing.
 
 | Subsystem | State |
 |---|---|
-| Display 1600x2560@120, DSI, backlight | works |
+| Display 1600x2560@120, DSI, backlight | works (rare DSI PLL lock fault, ~0.04%, not yet reproducible; no impact on other subsystems) |
 | Touch (NT36523) | works |
 | GPU (Adreno 650, Turnip) | works |
 | Hardware video decode | works |
@@ -52,6 +52,7 @@ Back up the stock `boot_a` before flashing.
 | Wi-Fi, Bluetooth | works |
 | Sensors (SLPI via fastrpc) | works |
 | Thermal zones, fuel gauge, UFS, SD card, USB OTG host | works |
+| USB-C: role switching, SuperSpeed (incl. dock / reversed), redriver equalisation | works |
 | Rear camera OV13B10 + GT9768 VCM | development tree only, not in this repo |
 | Front camera S5K4H7 | no driver |
 | SMB1396 charge pump | no driver; charging capped at ~9 V / 1 A |
