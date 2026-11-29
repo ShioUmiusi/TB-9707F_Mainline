@@ -54,8 +54,8 @@ fastboot --set-active=a && fastboot flash boot_a out/boot.img && fastboot reboot
 | 温区、电量计、UFS、TF 卡、USB OTG 主机 | 可用 |
 | USB-C：角色切换、SuperSpeed（含扩展坞 / 反向）、redriver 均衡 | 可用 |
 | 后摄 OV13B10 + GT9768 VCM | WIP |
-| 前摄 S5K4H7 | 无驱动 |
-| SMB1396 电荷泵 | 无驱动；充电上限约 9 V / 1 A |
+| 前摄 S5K4H7 | WIP |
+| SMB1396 电荷泵 | WIP（充电上限约 9 V / 1 A） |
 
 ## 免责声明
 
