@@ -1,4 +1,4 @@
-From: YOUR NAME <YOUR@EMAIL>
+From: ShioUmiusi <i@seaslug.moe>
 Subject: [PATCH 2/5] usb: typec: mux: nb7vpq904m: stop touching the chip during removal
 
 
@@ -14,7 +14,7 @@ left untouched from that point on.
 
 Fixes: 88d8f3ac9c67 ("usb: typec: add support for the nb7vpq904m Type-C Linear Redriver")
 Cc: stable@vger.kernel.org  # 6.5+
-Signed-off-by: YOUR NAME <YOUR@EMAIL>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 diff --git a/drivers/usb/typec/mux/nb7vpq904m.c b/drivers/usb/typec/mux/nb7vpq904m.c
 index f989e00..ff3d6f6

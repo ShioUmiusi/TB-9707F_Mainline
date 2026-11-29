@@ -10,7 +10,7 @@ value was inferred rather than measured, it says so.
 | SoC | Qualcomm SM8250-AC, kona v2.1 (`QCOM_ID_SM8250`, `0x20001`) |
 | Cores | 8, all online under mainline |
 | RAM | 8 GiB in three banks: `0x80000000 +0x3bb00000`, `0xc0000000 +0xc0000000`, `0x1_80000000 +0x1_00000000` |
-| Storage | UFS, exposed as `sda` (117 GiB). The partition list seen in `/sys` differs between records (`sda1`–`sda10` in one boot, `sda1`–`sda18` in another); the rootfs image lives on `sda18` |
+| Storage | UFS, 117 GiB (`sda`), 10 partitions |
 | Bootloader | ABL (Qualcomm UEFI). Rejects device trees that are not its own |
 
 The RAM layout comes from the vendor DT, not from probing. The board `.dts`

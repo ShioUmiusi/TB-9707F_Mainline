@@ -1,4 +1,4 @@
-From: YOUR NAME <YOUR@EMAIL>
+From: ShioUmiusi <i@seaslug.moe>
 Subject: [PATCH 5/5] usb: typec: mux: nb7vpq904m: allow board specific equalisation settings
 
 
@@ -12,7 +12,7 @@ port order A, B, C, D, with an optional -reverse variant for the reverse
 plug orientation. Values are checked against the register field width
 and a property of the wrong length is refused instead of ignored.
 
-Signed-off-by: YOUR NAME <YOUR@EMAIL>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 diff --git a/drivers/usb/typec/mux/nb7vpq904m.c b/drivers/usb/typec/mux/nb7vpq904m.c
 index 13f8fe0..6cfd6ca 100644
