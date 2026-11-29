@@ -55,7 +55,7 @@ fastboot --set-active=a && fastboot flash boot_a out/boot.img && fastboot reboot
 | USB-C：角色切换、SuperSpeed（含扩展坞 / 反向）、redriver 均衡 | 可用 |
 | 后摄 OV13B10 + GT9768 VCM | WIP |
 | 前摄 S5K4H7 | WIP |
-| SMB1396 电荷泵 | WIP（充电上限约 9 V / 1 A） |
+| SMB1396 电荷泵 | WIP |
 
 ## 免责声明
 
