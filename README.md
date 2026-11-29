@@ -64,26 +64,19 @@ fastboot --set-active=a && fastboot flash boot_a out/boot.img && fastboot reboot
 - 刷写前自行确认所在地区的法律与保修条款，并保留可回刷的原厂镜像。
 - 设备前提：bootloader 必须已解锁（解锁会清空数据、可能失去保修，且需在 Android 侧申请解锁文件）；未解锁的设备不要尝试刷写。
 
-## 外部来源与衍生补丁
-
-`patches/` 里有若干补丁并非完全原创，出处列出以便审阅者核实：
-
-| 补丁 | 性质 | 出处 / 原作者 | 处理 |
-|---|---|---|---|
-| 0021 | 外部作者（早于我们） | Chaz Bailey `<charles.s.bailey@gmail.com>`，USB 列表 v2，2026-10-16 | 保留作者与 SoB，附 lore 链接 |
-| 0026 | 外部作者 | John Keeping `<jkeeping@inmusicbrands.com>`，2025-07-10 RFC，dwc3 USB_ROLE_NONE | 原样携带，非我方提交 |
-| 0020 | 基于上游改写 | 上游 "[PATCH v4 2/2] power: supply: qcom_smbx: add SMB5 support"（2026-08-20）；init 序列取自 vendor | rebase 到 7.3.4 后重写 |
-| 0017 | 基于第三方项目 | 驱动来自 armada-os TB321FU 树（同控制器） | 本板 5 处适配 |
-| 0018 | 基于 vendor | 由 Android vendor 驱动移植 | 改写并适配本板 |
-| 0016 | 基于上游 + vendor | pmi8998 charger 驱动 + vendor downstream init 序列 | 重写为本板 PM8150B 驱动 |
-
-另：0011/0012/0013（nt36523 面板 reset/供电/init 时序）与 0025（nb7 均衡数值）的参数取自 vendor DT/DTBO，代码自研、仅数值来源；0027（nb7 typec-mux 注册）为独立实现，注明 Neil Armstrong 2024-06 v2 广播系列为先验（未合并）。
-
 ## 致谢
+
 - [Cirrus CS35L45 驱动](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/sound/soc/codecs/cs35l45.c)
 - [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc)、[linux-msm/qbootctl](https://github.com/linux-msm/qbootctl)
 - [sm8250-xiaomi-elish-common.dtsi](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi)：板级参数比对来源
-- [armada-os](https://github.com/armada-os/armada)：游戏会话组件来源
+- [armada-os](https://github.com/armada-os/armada)：游戏会话组件来源；NT36523 触摸驱动（`0017`）亦改编自其 TB321FU 树
+- Chaz Bailey <charles.s.bailey@gmail.com>：`0021`（nb7vpq904m 移除修复，USB 列表 v2，2026-10-16）
+- John Keeping <jkeeping@inmusicbrands.com>：`0026`（dwc3 `USB_ROLE_NONE`，2025-07-10 RFC）
+- qcom_smbx SMB5 系列（`[PATCH v4 2/2]`，2026-08-20）：`0020` 的基础
+- Awinic vendor 驱动：`0018`（AW8697 haptic）移植来源
+- 上游 `pmi8998` charger 驱动与 vendor init 序列：`0016`（PM8150B）基础
+- vendor DT/DTBO：`0011`–`0013`（nt36523 面板）与 `0025`（nb7 均衡）的板级参数来源
+- Neil Armstrong：`0027`（nb7 typec-mux 注册）所注明之先验（2024-06 v2 广播系列）
 
 ## 许可
 
