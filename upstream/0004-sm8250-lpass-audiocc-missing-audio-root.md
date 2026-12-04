@@ -54,6 +54,6 @@ the achievable bit clock, and any format that needs a higher one (192 kHz / 24-b
 
 ## 本地状态（2026-12-05）
 
-- 曾按本候选加过一个 `lpass audiocc` DT 节点（a8412060b），但绑到的 `lpass-gfm-sm8250` 只提供 GFM mux，不含 Audio CC/PLL，**做不到抬 root**；该节点另引入 q6afecc vote（本机固件不实现 VOTE/DEVOTE）→ 已在 9500c96a7 删除。
+- 曾按本候选加过一个 `lpass audiocc` DT 节点（a8412060b），但绑到的 `lpass-gfm-sm8250` 只提供 GFM mux，不含 Audio CC/PLL，**做不到抬 root**；该节点另引入 q6afecc vote（本机**驱动实现有缺陷**：vote 响应类型混淆 + 回调缺 DEVOTE 分支，见 0005 与上游补丁）→ 已在 9500c96a7 删除。
 - 当前目标 96k（IBIT 6.144M）不受 ~9.2M 上限约束；192k 若要真做，需实现 Audio CC + PLL（本候选 R1），不是 stub 节点.
 - **R1 已有 vendor 实证**（records/audio/191）：AP 可经 `afe_set_lpass_clk_cfg()` + `AFE_PARAM_ID_CLOCK_SET 0x10290` 设 `clk_id/clk_freq_in_hz/clk_root`（techpack `audio/dsp/q6afe.c:9723`、调用点 `audio-ext-clk-up.c:79`）；本机 vendor 头同样有该 param ⇒ **不需要 audiocc DT 节点，只缺一个调用者**.
