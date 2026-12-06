@@ -78,6 +78,7 @@ fastboot --set-active=a && fastboot flash boot_a out/boot.img && fastboot reboot
 - 上游 `pmi8998` charger 驱动与 vendor init 序列：`0016`（PM8150B）基础
 - vendor DT/DTBO：`0011`–`0013`（nt36523 面板）与 `0025`（nb7 均衡）的板级参数来源
 - Neil Armstrong：`0027`（nb7 typec-mux 注册）所注明之先验（2024-06 v2 广播系列）
+- Val Packett <val@packett.cool>：`0028`（q6afe clk vote 响应类型回移，源自上游 `[PATCH v2 0/6]`，CVE-2026-142824）
 
 ## 许可
 
