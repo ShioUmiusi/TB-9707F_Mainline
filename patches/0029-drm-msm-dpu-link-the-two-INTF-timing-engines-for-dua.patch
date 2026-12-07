@@ -1,0 +1,154 @@
+From ea7a4ef6e5c17dc733327c3c0fc9e70e8327430d Mon Sep 17 00:00:00 2001
+From: closure <closure@lab>
+Date: Mon, 7 Dec 2026 09:30:25 +0800
+Subject: [PATCH] drm/msm/dpu: link the two INTF timing engines for dual-DSI
+ (vendor parity, borrowed from 2023 DSC split-link patch)
+
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c   | 25 ++++++++++++-------
+ .../drm/msm/disp/dpu1/dpu_encoder_phys_vid.c  |  3 ++-
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c   |  9 +++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h   |  4 +++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_top.h    |  1 +
+ 5 files changed, 32 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index 1f20695f8..b0c1fb595 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -571,7 +571,7 @@ void dpu_encoder_helper_split_config(
+ 		enum dpu_intf interface)
+ {
+ 	struct dpu_encoder_virt *dpu_enc;
+-	struct split_pipe_cfg cfg = { 0 };
++	struct split_pipe_cfg *cfg;
+ 	struct dpu_hw_mdp *hw_mdptop;
+ 	struct msm_display_info *disp_info;
+ 
+@@ -584,9 +584,16 @@ void dpu_encoder_helper_split_config(
+ 	hw_mdptop = phys_enc->hw_mdptop;
+ 	disp_info = &dpu_enc->disp_info;
+ 
++	cfg = &phys_enc->hw_intf->cfg;
++	memset(cfg, 0, sizeof(*cfg));
++
+ 	if (disp_info->intf_type != INTF_DSI)
+ 		return;
+ 
++	/* dual-DSI: the two horizontal tiles form one hardware split link */
++	if (disp_info->num_of_h_tiles == 2)
++		cfg->split_link_en = true;
++
+ 	/**
+ 	 * disable split modes since encoder will be operating in as the only
+ 	 * encoder, either for the entire use case in the case of, for example,
+@@ -595,23 +602,23 @@ void dpu_encoder_helper_split_config(
+ 	 */
+ 	if (phys_enc->split_role == ENC_ROLE_SOLO) {
+ 		if (hw_mdptop->ops.setup_split_pipe)
+-			hw_mdptop->ops.setup_split_pipe(hw_mdptop, &cfg);
++			hw_mdptop->ops.setup_split_pipe(hw_mdptop, cfg);
+ 		return;
+ 	}
+ 
+-	cfg.en = true;
+-	cfg.mode = phys_enc->intf_mode;
+-	cfg.intf = interface;
++	cfg->en = true;
++	cfg->mode = phys_enc->intf_mode;
++	cfg->intf = interface;
+ 
+-	if (cfg.en && phys_enc->ops.needs_single_flush &&
++	if (cfg->en && phys_enc->ops.needs_single_flush &&
+ 			phys_enc->ops.needs_single_flush(phys_enc))
+-		cfg.split_flush_en = true;
++		cfg->split_flush_en = true;
+ 
+ 	if (phys_enc->split_role == ENC_ROLE_MASTER) {
+-		DPU_DEBUG_ENC(dpu_enc, "enable %d\n", cfg.en);
++		DPU_DEBUG_ENC(dpu_enc, "enable %d\n", cfg->en);
+ 
+ 		if (hw_mdptop->ops.setup_split_pipe)
+-			hw_mdptop->ops.setup_split_pipe(hw_mdptop, &cfg);
++			hw_mdptop->ops.setup_split_pipe(hw_mdptop, cfg);
+ 	}
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+index ba810f26e..6b2d33cd9 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -662,7 +662,8 @@ static void dpu_encoder_phys_vid_handle_post_kickoff(
+ 		trace_dpu_enc_phys_vid_post_kickoff(DRMID(phys_enc->parent),
+ 				    phys_enc->hw_intf->idx - INTF_0);
+ 		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+-		phys_enc->hw_intf->ops.enable_timing(phys_enc->hw_intf, 1);
++		if (dpu_encoder_phys_vid_is_master(phys_enc))
++			phys_enc->hw_intf->ops.enable_timing(phys_enc->hw_intf, 1);
+ 		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+ 		phys_enc->enable_state = DPU_ENC_ENABLED;
+ 	}
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+index ac82b69ae..ecef0d12f 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+@@ -42,6 +42,7 @@
+ #define INTF_DISPLAY_DATA_HCTL          0x064
+ #define INTF_ACTIVE_DATA_HCTL           0x068
+ 
++#define INTF_REG_SPLIT_LINK		0x080
+ #define INTF_DSI_CMD_MODE_TRIGGER_EN    0x084
+ #define INTF_PANEL_FORMAT               0x090
+ 
+@@ -240,6 +241,14 @@ static void dpu_hw_intf_setup_timing_engine(struct dpu_hw_intf *intf,
+ 				(BPC8 << 4) |
+ 				(0x21 << 8));
+ 
++	/*
++	 * INTF-level split link: let the hardware derive the slave INTF's
++	 * timing from the master, so the two links have a single start
++	 * event instead of two independent timing-engine enables.
++	 */
++	if (intf->cfg.split_link_en)
++		DPU_REG_WRITE(c, INTF_REG_SPLIT_LINK, 0x3);
++
+ 	DPU_REG_WRITE(c, INTF_HSYNC_CTL, hsync_ctl);
+ 	DPU_REG_WRITE(c, INTF_VSYNC_PERIOD_F0, vsync_period * hsync_period);
+ 	DPU_REG_WRITE(c, INTF_VSYNC_PULSE_WIDTH_F0,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+index badd26305..8a78b8de6 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+@@ -10,6 +10,7 @@
+ #include "dpu_hw_catalog.h"
+ #include "dpu_hw_mdss.h"
+ #include "dpu_hw_util.h"
++#include "dpu_hw_top.h"
+ 
+ struct dpu_hw_intf;
+ struct dpu_vsync_source_cfg;
+@@ -123,6 +124,9 @@ struct dpu_hw_intf {
+ 
+ 	const struct dpu_mdss_version *mdss_ver;
+ 
++	/* split-link config, populated by dpu_encoder_helper_split_config() */
++	struct split_pipe_cfg cfg;
++
+ 	/* ops */
+ 	struct dpu_hw_intf_ops ops;
+ };
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_top.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_top.h
+index 80279d87c..3828f7c24 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_top.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_top.h
+@@ -40,6 +40,7 @@ struct split_pipe_cfg {
+ 	enum dpu_intf_mode mode;
+ 	enum dpu_intf intf;
+ 	bool split_flush_en;
++	bool split_link_en;
+ };
+ 
+ /**
+-- 
+2.43.0
+
