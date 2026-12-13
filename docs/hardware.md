@@ -1,142 +1,65 @@
-# Hardware facts — Lenovo Legion Y700 Gen1 (TB-9707F)
+# Hardware Reference — Lenovo Legion Y700 (2022, TB-9707F)
 
-Everything here was read off the device or off its vendor device tree. Where a
-value was inferred rather than measured, it says so.
+Board-level hardware facts for the Lenovo Legion Y700 Gen 1 (`TB-9707F`), verified against the stock DTBO and live mainline Linux 7.3 bring-up.
 
-## SoC and memory
+## SoC, Memory, and Storage
 
-| Item | Value |
+| Subsystem | Specification |
 |---|---|
-| SoC | Qualcomm SM8250-AC, kona v2.1 (`QCOM_ID_SM8250`, `0x20001`) |
-| Cores | 8, all online under mainline |
-| RAM | 8 GiB in three banks: `0x80000000 +0x3bb00000`, `0xc0000000 +0xc0000000`, `0x1_80000000 +0x1_00000000` |
-| Storage | UFS, 117 GiB (`sda`), 10 partitions |
-| Bootloader | ABL (Qualcomm UEFI). Rejects device trees that are not its own |
+| SoC | Qualcomm SM8250-AC (Snapdragon 870, `QCOM_ID_SM8250` rev `0x20001`, 8 cores) |
+| RAM | 8 GiB across three memory banks (`0x80000000+0x3bb00000`, `0xc0000000+0xc0000000`, `0x180000000+0x100000000`) |
+| Primary Storage | UFS (`&ufs_mem_hc`) |
+| Removable Storage | microSD (`&sdhc_2`, 4-bit, card-detect `tlmm` GPIO 77 active-low) |
+| Bootloader | Qualcomm ABL (UEFI); validates its own FDT and rejects unauthenticated mainline DTBs |
 
-The RAM layout comes from the vendor DT, not from probing. The board `.dts`
-hardcodes it because the mainline DT is what the kernel actually uses, and the
-bootloader only fills in the DT it was given.
+## Display & Touch (TDDI)
 
-## Display
-
-| Item | Value |
+| Item | Specification |
 |---|---|
-| Panel | Novatek NT36523, single DDIC behind two DSI ports |
-| Resolution | 1600 × 2560, 120 Hz |
-| Panel size | 118 mm × 190 mm |
-| Links | 2 × DSI, 3 lanes each, **C-PHY** |
-| Pixel format | RGB888, 8 bpc |
-| Traffic mode | burst video, non-continuous clock |
-| Mode | 570575 kHz pixel clock, htotal 1724, vtotal 2758 |
-| Reset | `tlmm` GPIO 75, active low |
-| Orientation | `rotation = <90>` in the DT |
+| Panel / TDDI | Novatek NT36523 (single DDIC behind bonded dual-DSI) |
+| Resolution / Refresh | 1600 × 2560 @ 120 Hz, 118 mm × 190 mm, RGB888 (8 bpc), `rotation = <90>` |
+| DSI Links | 2 × DSI, 3 lanes each, **C-PHY**, burst video mode, non-continuous clock |
+| Clocking | Bonded master/slave: `mdss_dsi0_phy` drives byte/pixel PLLs for both `dsi0` and `dsi1` |
+| Panel Power Rails | `vddio` 1.85 V (`vreg_l14a_1p88`, 20 ms settle) → `vdd` 3.3 V (`vreg_l11c_3p0`) → `lab` 4.6 V / `ibb` 3.8 V (`pmi8998-lab-ibb` on PM8150L, 20 ms settle) |
+| Panel Reset | `tlmm` GPIO 75 (`GPIO_ACTIVE_LOW`), 5-pulse vendor sequence `<1 10><0 10><1 10><0 10><1 20>` |
+| Backlight | Kinetic KTZ8866 (`i2c5` @ `0x11`, enable `tlmm` GPIO 62 active-high, 5 current sinks) |
+| Touch & Pen | Novatek NT36523 SPI (`spi14` CS0, shares TDDI rails with panel; uses DRM `panel_follower` `.panel_enabled` / `.panel_disabling`) |
 
-The two links are bonded: DSI0 is master and provides the byte and pixel PLLs,
-DSI1 is slave and takes its clock parents from `mdss_dsi0_phy`. Command
-transfers are synchronised across the pair, which is why the driver has a
-"sync needed" path at all.
+## Audio
 
-`htotal` is per link in the vendor DT (862) and merged in the driver (1724).
-Both describe the same panel; do not compare them directly.
+| Path | Hardware & Bus | Notes |
+|---|---|---|
+| Speakers | 2 × Cirrus Logic CS35L45 (`i2c4` @ `0x30`, `0x31`) | `PRIMARY_MI2S_RX` (32-bit TDM/I2S slots, ASP slave), Cirrus DSP firmware |
+| 3.5 mm Jack & Dual Mic | Qualcomm WCD9385 (`swr1` RX / `swr2` TX SoundWire) | `RX_CODEC_DMA_RX_0` / `TX_CODEC_DMA_TX_3`; 1-bit PDM on TX (`DEC0` AMIC3 + `DEC1` AMIC1) |
+| Clock Domains | `lpass_aon_cc_pll` (48/96 kHz) / `lpass_audio_cc_pll` (44.1/88.2 kHz) | 44.1 kHz family requires `LPASS_CORE_HW_MACRO` + `LPASS_CORE_HW_DCODEC` votes |
 
-## Panel power
+## USB-C, PD, and DisplayPort Alt Mode
 
-Four rails, in this order, with two settling delays:
+| Component | Bus / Address | Role |
+|---|---|---|
+| Controller & PHYs | DWC3 (`a600000.usb`), QMP Combo PHY (`88e8000.phy`), SNPS HS PHY (`88e3000.phy`) | Dual-role USB 3.0 (device / host) + DisplayPort |
+| Type-C / PD | PM8150B Type-C & PDPHY (`&pm8150b_typec`, `vdd-pdphy` `vreg_l2a_3p1`) | Dual power/data role, USB-PD (`PR_SWAP`, `sink-wait-cap-time-ms = <620>`) |
+| Redriver / Mux | ON Semi NB7VPQ904M (`i2c4` @ `0x19`) | Board EQ/gain settings, orientation/mode switch, system sleep `CHIP_EN` PM |
+| DP Controller | MDSS DP (`&mdss_dp`, `ae90000.displayport-controller`) | 2-lane HBR2 + USB 3.0 concurrent (Pin Assignment D) |
+| Console | USB Gadget CDC-ACM (`ttyGS0`) | No physical UART pads are exposed |
 
-| # | Rail | Voltage | Delay after enable |
+## Bus Device Inventory
+
+| Bus | Address | Device | Driver / Subsystem |
 |---|---|---|---|
-| 0 | vddio | 1.85 V (`vreg_l14a_1p88`) | 20 ms |
-| 1 | vdd | 3.3 V (`vreg_l11c_3p0`) | — |
-| 2 | lab | 4.6 V (`pmi8998-lab-ibb` on PM8150L) | — |
-| 3 | ibb | 3.8 V (`pmi8998-lab-ibb` on PM8150L) | 20 ms |
+| `i2c4` | `0x19` | ON Semi NB7VPQ904M | `nb7vpq904m` (USB-C / DP linear redriver) |
+| `i2c4` | `0x30`, `0x31` | 2 × Cirrus Logic CS35L45 | `cs35l45` (stereo smart speakers) |
+| `i2c5` | `0x11` | Kinetic KTZ8866 | `ktz8866` (display backlight) |
+| `i2c15` | `0x55` | TI BQ27Z561 | `bq27xxx_battery` (fuel gauge) |
+| `i2c16` | `0x5a` | Awinic AW8697 | `aw8697` (haptic actuator) |
+| `i2c17` | `0x5b` | Awinic AW8697 | `aw8697` (haptic actuator) |
+| `spi14` | CS0 | Novatek NT36523 | `nt36523_ts` (touchscreen & stylus) |
+| `swr1` / `swr2` | `0:4` / `0:3` | Qualcomm WCD9385 | `wcd938x` (3.5 mm audio & microphones) |
+| `pcie0` | `17cb:1101` | Qualcomm QCA6391 | `ath11k_pci` (Wi-Fi) + `hci_qca` (Bluetooth) |
 
-A fifth rail, **avdd 5.5 V**, exists in the vendor DT as a fixed regulator
-switched by a GPIO. It is not modelled in this DT. The panel works without an
-explicit node for it, presumably because the bootloader leaves it on — this is
-inferred, not measured.
+## Power, Keys, and Thermals
 
-The panel does not answer DCS if the rails come up in the wrong order. The
-symptom is the init sequence timing out with `-110`.
-
-### LAB/IBB
-
-Both live in the PM8150L (SPMI USID 5) and are driven by
-`qcom,pmi8998-lab-ibb`:
-
-| Regulator | Base | `PERPH_TYPE` |
-|---|---|---|
-| LAB | `0xde00` | `0x24` |
-| IBB | `0xdc00` | `0x20` |
-
-Interrupt spec is copied from upstream `pmi8998.dtsi` and translated to USID 5.
-The register bases were verified on hardware by reading `PERPH_TYPE`.
-
-## Panel reset
-
-The vendor sequence is `<1 10><0 10><1 10><0 10><1 20>`, i.e. five pulses at
-10/10/10/10/20 ms. `reset-gpios` is `GPIO_ACTIVE_LOW`, so logical 0 drives the
-line high (out of reset) and logical 1 drives it low.
-
-Upstream's `nt36523_reset()` drove two pulses and ended asserted, which does not
-match. Patch 0011 fixes that.
-
-## Backlight
-
-| Item | Value |
-|---|---|
-| Controller | Kinetic KTZ8866 |
-| Bus | i2c5, address `0x11`, 400 kHz |
-| Enable | `tlmm` GPIO 62, active high |
-| Sinks | 5 current sinks |
-| Ramp | 128 ms current ramp, 1 ms LED enable ramp |
-
-The node is present but **not wired into the panel node**. The controller sits
-behind an i2c bus that defers probing on this board, and a deferred backlight
-defers the panel with it. Brightness therefore stays at whatever the bootloader
-set until that is sorted out.
-
-## Other i2c devices
-
-| Bus | Address | Device |
-|---|---|---|
-| i2c0 | `0x55` | TI BQ27Z561 fuel gauge (right battery) |
-| i2c5 | `0x11` | KTZ8866 backlight |
-| i2c13 | `0x55` | TI BQ27Z561 fuel gauge (left battery) |
-| i2c15 | `0x08` | Qualcomm PM8008 PMIC (`tlmm` 84 IRQ, `tlmm` 76 reset) |
-
-The device has two batteries, each with its own gauge. Both are described as
-`simple-battery` with the same nameplate values, which is almost certainly wrong
-for one of them — unverified.
-
-## Other GPIOs
-
-| GPIO | Use |
-|---|---|
-| `tlmm` 20 | WLAN enable (QCA6391) |
-| `tlmm` 21 | Bluetooth enable (QCA6391) |
-| `tlmm` 62 | Backlight enable |
-| `tlmm` 75 | Panel reset |
-| `tlmm` 76 | PM8008 reset |
-| `tlmm` 84 | PM8008 interrupt |
-| `tlmm` 109 | Camera reset (unused) |
-| PM8150 GPIO 6 | Volume up key |
-
-## Connectivity
-
-| Item | Value |
-|---|---|
-| Wi-Fi/BT | QCA6391 on PCI, `17cb:1101` (subsystem `17cb:0108`) |
-| USB | dwc3 at `a600000`, device mode only in this DT |
-| Console | USB gadget CDC-ACM (`ttyGS0`) — **no UART is wired out** |
-
-The console fact is the single most important one for bring-up: with no UART,
-`earlycon` is the only output until the gadget enumerates, and if the gadget
-never comes up there is no output at all.
-
-## What the vendor DT declares that this one does not
-
-- `avdd` 5.5 V fixed regulator for the panel (see above).
-- `qcom,pbs@7200` under the PM8150B — power brick service, not ported.
-- The KTZ8866 backlight link from the panel node.
-- `interconnects` on the CPU frequency domain, which is why `cpufreq` does not
-  probe (`qcom-cpufreq-hw: Failed to find icc paths`).
+- **PMICs**: PM8150 (main), PM8150B (USB-C / PD / SMB5 charger / VBUS boost), PM8150L (LAB/IBB display bias, GPIOs, ADC).
+- **Buttons & Switches**: Volume Up (`pm8150_gpios` 6, active-low), Power/Volume Down (PM8150 PON), Game Mode hardware slide switch (`tlmm` GPIO 24, active-low, `SW_KEYPAD_SLIDE`).
+- **Thermal Zones**: 7 board thermistors exposed via `&pm8150_adc_tm` (`xo-therm`, `board-therm`, `skin-therm`, `mmw-pa1`) and `&pm8150l_adc_tm` (`camera-therm`, `skin-msm-therm`, `mmw-pa2`).
+- **Sensors**: SLPI DSP via FastRPC (`/dev/fastrpc-sdsp`) → `hexagonrpcd` → QRTR → `libssc` → `iio-sensor-proxy`.

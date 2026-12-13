@@ -1,84 +1,119 @@
-# TB-9707F mainline kernel
+# TB-9707F Mainline Linux
 
 [中文](README.md) | [English](README.en.md)
 
-Lenovo Legion Y700 (2022), TB-9707F, SM8250-AC. Mainline Linux 7.3.
+Mainline Linux 7.3 kernel port for the **Lenovo Legion Y700 (2022, model `TB-9707F`, Qualcomm SM8250-AC / Snapdragon 870)**.
 
-## Contents
+> [!WARNING]
+> **Status: work in progress.** This repository ships a patch series on top of upstream `torvalds/linux v7.3`, the board device tree, and a kernel config fragment — not a monolithic kernel fork. It assumes no specific distribution or desktop environment.
 
-| Path | Content |
+Companion userspace platform files and Ubuntu 26.04 rootfs scripts live in [TB-9707F_Ubuntu](https://github.com/ShioUmiusi/TB-9707F_Ubuntu).
+
+## Layout
+
+| Path | Contents |
 |---|---|
-| `patches/` | patch series, applied in order on v7.3; single source of truth |
-| `dts/` | board device tree (`sm8250-lenovo-tb9707f.dts`, `.dtsi`) |
-| `config/y700.config` | board config fragment, merged over `defconfig` |
-| `scripts/build.sh` | config + DTB + `Image` |
-| `scripts/pack-boot.sh` | flashable `boot.img` |
-| `docs/` | bring-up notes, hardware facts |
+| `patches/` | 48 patches (`0001`–`0048`) applied in order on Linux `v7.3` |
+| `dts/` | Board device tree (`sm8250-lenovo-tb9707f.dts`, `.dtsi`); see [dts/README.md](dts/README.md) |
+| `config/y700.config` | Board config fragment merged on top of `arm64 defconfig` |
+| `scripts/build.sh` | Merges config and builds the embedded DTB and kernel image |
+| `scripts/pack-boot.sh` | Packs a flashable Android `boot.img` |
+| `docs/` | Hardware reference ([hardware.md](docs/hardware.md)) and bring-up root causes ([bringup.md](docs/bringup.md)) |
 
-## Build
+## Hardware Status
 
-Requirements: `aarch64-linux-gnu-` toolchain, `bc`, `bison`, `flex`, `libssl-dev`, `dtc`, a v7.3 tree.
+Features are listed as working only after verification on hardware:
+
+| Subsystem | Status | Notes |
+|---|---|---|
+| Display (1600×2560@120Hz, dual-DSI C-PHY, backlight) | Works | NT36523 panel + KTZ8866 backlight, including 7nm bonded C-PHY sync fixes |
+| Touch & stylus (NT36523 TDDI) | Works | Deferred `.panel_enabled` init via DRM `panel_follower` |
+| GPU (Adreno 650 / Turnip) | Works | — |
+| Video decode (`qcom-iris` V4L2) | Works | H.264 4K60 verified (`qcom-venus` disabled) |
+| Audio (2× CS35L45 speakers, WCD9385 3.5 mm jack, dual-mic) | Works | 44.1 / 48 / 88.2 / 96 kHz 24-bit playback and stereo mic capture |
+| USB-C / USB 3.0 (device/host, orientation, suspend) | Works | NB7VPQ904M EQ and system sleep PM |
+| USB-C video output (DP Alt Mode / HDMI docks) | Works | 2-lane HBR2 + USB 3.0 concurrent (Pin Assignment D, 1080p@120Hz) |
+| USB-PD passthrough (`PR_SWAP`, `sink + host`) | Works | Verified with 100W PD HDMI dock (12V) and gamepad PD passthrough |
+| Haptics (2× AW8697), Game Mode slide switch | Works | — |
+| Wi-Fi (QCA6391 / `ath11k`), Bluetooth (`hci_qca`) | Works | — |
+| Sensors (SLPI / FastRPC), 7 board thermal zones, fuel gauge, UFS, microSD | Works | — |
+| System suspend (`s2idle`) | Works | RTC and power-key resume with automatic USB / touch / Wi-Fi recovery |
+| Cameras (rear OV13B10 + GT9768, front S5K4H7) | Not supported | Work in progress |
+| Charge pump (SMB1396) | Not supported | Work in progress |
+
+## Known Issues
+
+- **SLPI SSR on suspend resume**: Resuming from `s2idle` can trigger a `sensor_process` fatal error on SLPI (`5c00000.remoteproc`), which remoteproc SSR recovers automatically without interrupting the rest of the system.
+- **Video codec coverage**: `qcom-iris` H.264 4K60 decode is verified; HEVC / VP9 / 10-bit decode have not been fully verified yet.
+- **Suspend mode**: Only `s2idle` is supported (`deep` is not supported).
+
+## Patch Series (For Reviewers)
+
+48 patches (`0001`–`0048`) on top of upstream `torvalds/linux v7.3`:
+
+| Area | Patches |
+|---|---|
+| Boot & SoC DT | `0001`–`0004` (`sm8250` memory unit-addresses, `pm8150l` label, board DTB target, embedded DTB for ABL) |
+| Display (DSI / DPU / NT36523) | `0005`–`0014`, `0028`, `0037`–`0039` (7nm C-PHY lane & slave PHY clock sync, dispcc MDP clock, cmd/video ordering, NT36523 reset/modes, MDSS reset, bonded master INTF timing) |
+| Early console | `0015` |
+| Power & charging | `0016`, `0019` (PM8150B charger base, `qcom_smbx` SMB5 support) |
+| Touch & haptics | `0017`, `0031` (NT36523 SPI driver and `.panel_enabled` defer), `0018` (AW8697 haptics) |
+| USB-C / PD / DP Alt Mode | `0020`–`0026`, `0046`–`0048` (NB7VPQ904M remove/EQ/`typec-mux`/sleep PM, `dwc3` `USB_ROLE_NONE`, `qcom-pmic-typec` `set_cc`/`PR_SWAP` and Hard Reset/`SIG_TX`/RX restart) |
+| Audio (QDSP6 / SoundWire / Codecs) | `0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045` (`q6afe`/`q6adm`/`q6asm`/`q6routing`/`q6dsp-lpass-clocks`, RX/TX SoundWire width split, MI2S 32-bit/IBIT & 44.1 kHz LPASS voting, headphone teardown pop fixes) |
+| Video decode (`qcom-iris`) | `0036` (defer CAPTURE buffers in `iris_vdec_qbuf()` until streaming) |
+
+See [docs/bringup.md](docs/bringup.md) for root causes behind each group.
+
+## Build & Flash
+
+### Prerequisites
+
+`aarch64-linux-gnu-` cross-toolchain, `bc`, `bison`, `flex`, `libssl-dev`, `dtc`, and a Linux `v7.3` source tree.
+
+### Reproduce the tree and build
 
 ```sh
 git clone https://github.com/ShioUmiusi/TB-9707F_Mainline kernel && cd kernel
 git clone --depth 1 -b v7.3 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git tree
-cd tree && git am ../patches/*.patch && cp ../dts/sm8250-lenovo-tb9707f.* arch/arm64/boot/dts/qcom/
-../scripts/build.sh
+cd tree
+git am ../patches/*.patch
+cp ../dts/sm8250-lenovo-tb9707f.* arch/arm64/boot/dts/qcom/
+SRCDIR=.. CONFIG=../config/y700.config ../scripts/build.sh
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" Image.gz modules
 ```
 
-Outputs: `build/arch/arm64/boot/Image`, `build/arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dtb`.
+### Boot & firmware requirements
 
-The DTB is linked into the kernel image (patch 0004); ABL does not accept a mainline DT.
+- **Embedded DTB**: Qualcomm ABL validates the DTB appended to `boot.img` and rejects mainline device trees. Keep the stock DTB at the tail of `boot.img`; patch `0004` switches `__fdt_pointer` to the mainline board DTB linked into the kernel image.
+- **Proprietary firmware**: Display, touch, audio, video decode, Bluetooth, and USB/Type-C drivers are built-in (`=y`). Extract the following firmware from your own stock partitions and include them in the initramfs (no proprietary firmware is distributed in this repository):
+  `adsp.mbn`, `slpi.mbn`, `cdsp.mbn`, `novatek/nt36523.bin`, `qca/htbtfw20.tlv`, `qca/htnv20.bin`.
 
-## Flash
+### Pack and flash
 
 ```sh
-scripts/pack-boot.sh <stock boot.img> build/arch/arm64/boot/Image <initramfs.cpio.gz> out/boot.img
-fastboot --set-active=a && fastboot flash boot_a out/boot.img && fastboot reboot
+scripts/pack-boot.sh <stock-boot.img> tree/build/arch/arm64/boot/Image.gz <initramfs.cpio.gz> out/boot.img
+fastboot flash boot out/boot.img && fastboot reboot
 ```
-
-Back up the stock `boot_a` before flashing.
-
-## Status
-
-| Subsystem | State |
-|---|---|
-| Display 1600x2560@120, DSI, backlight | works (rare DSI PLL lock fault, ~0.04%, not yet reproducible; no impact on other subsystems) |
-| Touch (NT36523) | works |
-| GPU (Adreno 650, Turnip) | works |
-| Hardware video decode | works |
-| Audio: speakers, jack, microphone | works |
-| Haptics (2x AW8697) | works |
-| Wi-Fi, Bluetooth | works |
-| Sensors (SLPI via fastrpc) | works |
-| Thermal zones, fuel gauge, UFS, SD card, USB OTG host | works |
-| USB-C: role switching, SuperSpeed (incl. dock / reversed), redriver equalisation | works |
-| Rear camera OV13B10 + GT9768 VCM | WIP |
-| Front camera S5K4H7 | WIP |
-| SMB1396 charge pump | WIP |
 
 ## Disclaimer
 
-- Unofficial project. Not affiliated with or endorsed by Lenovo or Qualcomm.
-- Flashing a non-stock kernel voids the warranty and can leave the device unbootable or lose data.
+- Unofficial community port; not affiliated with or endorsed by Lenovo or Qualcomm.
+- Flashing a non-stock kernel voids the warranty and can render the device unbootable or cause data loss.
 - Provided as is, without warranty of any kind. Use at your own risk.
-- Check your local law and warranty terms before flashing, and keep a restorable stock image.
-- Prerequisite: an unlocked bootloader (unlocking wipes the device, may void the warranty, and needs an unlock file requested from the vendor's service). Do not flash a locked device.
+- Check local laws and warranty terms before flashing, keep a restorable stock image, and ensure the bootloader is unlocked.
 
 ## Acknowledgements
 
-- [Cirrus CS35L45 driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/sound/soc/codecs/cs35l45.c)
-- [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc), [linux-msm/qbootctl](https://github.com/linux-msm/qbootctl)
-- [sm8250-xiaomi-elish-common.dtsi](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi): board parameter comparison
-- [armada-os](https://github.com/armada-os/armada): game session components; the NT36523 touch driver (`0017`) is adapted from its TB321FU tree
-- Chaz Bailey <charles.s.bailey@gmail.com>: `0021` (nb7vpq904m remove fix, USB list v2, 2026-10-16)
-- John Keeping <jkeeping@inmusicbrands.com>: `0026` (dwc3 `USB_ROLE_NONE`, 2025-07-10 RFC)
-- qcom_smbx SMB5 series (`[PATCH v4 2/2]`, 2026-08-20): basis for `0020`
-- Awinic vendor driver: port source for `0018` (AW8697 haptic)
-- upstream `pmi8998` charger driver + vendor init sequence: basis for `0016` (PM8150B)
-- vendor DT/DTBO: board parameters in `0011`–`0013` (nt36523 panel) and `0025` (nb7 equalisation)
-- Neil Armstrong: prior art noted in `0027` (nb7 typec-mux registration, 2024-06 v2 broadcast series)
+- [Cirrus CS35L45 driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/sound/soc/codecs/cs35l45.c), [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc), [linux-msm/qbootctl](https://github.com/linux-msm/qbootctl)
+- [sm8250-xiaomi-elish-common.dtsi](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi): board parameter reference
+- [armada-os](https://github.com/armada-os/armada): NT36523 touch driver (`0017`) adapted from its TB321FU tree
+- Chaz Bailey `<charles.s.bailey@gmail.com>`: `0020` (`nb7vpq904m` remove fix)
+- John Keeping `<jkeeping@inmusicbrands.com>`: `0025` (`dwc3` `USB_ROLE_NONE`)
+- Val Packett `<val@packett.cool>`: `0027` (`q6afe` clock vote response type fix, CVE-2026-142824)
+- Neil Armstrong: prior art for `0026` (`nb7vpq904m` `typec-mux` registration)
+- Vladislav / `linux-usb` `qcom-pmic-typec` `[PATCH v2]` (2026-12-12): prior art for `EXIT_SNK_BASED_ON_CC`, Hard Reset frame type, and RX restart in `0047`/`0048`
+- `qcom_smbx` SMB5 series (`[PATCH v4 2/2]`): basis for `0019`; Awinic vendor driver: port source for `0018`; upstream `pmi8998` charger driver: basis for `0016`
 
 ## License
 
-Kernel code and device trees: GPL-2.0-only. See `LICENSE.md`.
+Kernel code and device trees are licensed under GPL-2.0-only. See [LICENSE.md](LICENSE.md).
