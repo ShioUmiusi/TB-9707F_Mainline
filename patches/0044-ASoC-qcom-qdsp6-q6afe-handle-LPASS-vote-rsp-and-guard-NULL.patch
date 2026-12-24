@@ -1,31 +1,21 @@
-From daeb6019149ac4687b8a87cbd34e581da5d3848a Mon Sep 17 00:00:00 2001
+From a69674c3c6d55ae9614e243b296627727fc06456 Mon Sep 17 00:00:00 2001
 From: Jiekai He <i@seaslug.moe>
-Date: Sun, 13 Dec 2026 15:43:13 +0800
+Date: Fri, 25 Dec 2026 00:19:27 +0800
 Subject: [PATCH] ASoC: qcom: qdsp6: q6afe: handle LPASS vote/devote basic rsp
- and guard NULL drvdata
+ and guard NULL
 
-- Handle AFE_CMD_REMOTE_LPASS_CORE_HW_VOTE_REQUEST (0x100f4) error
-  responses in APR_BASIC_RSP_RESULT so vote callers wake immediately
-  instead of stalling 3s until TIMEOUT_MS.
-- Handle AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST (0x100f6) in
-  APR_BASIC_RSP_RESULT to avoid spurious 'Unknown cmd 0x100f6' logs.
-- Guard NULL drvdata in q6afe_vote_lpass_core_hw() and
-  q6afe_unvote_lpass_core_hw() during ADSP SSR unbind.
-- Check q6core_is_adsp_ready() in q6afe_probe() before populating child
-  devices.
-
-Verified on Lenovo Legion Y700 (TB-9707F, SM8250) in #22/#23.
+Handle APR_BASIC_RSP_RESULT for both LPASS vote and devote commands in q6afe (waiting synchronously on DEVOTE via afe_apr_send_pkt), guard NULL drvdata during ADSP SSR unbind, and defer q6afe_probe() until ADSP is ready.
 
 Signed-off-by: Jiekai He <i@seaslug.moe>
 ---
- sound/soc/qcom/qdsp6/q6afe.c | 16 ++++++++++++++++
- 1 file changed, 16 insertions(+)
+ sound/soc/qcom/qdsp6/q6afe.c | 28 +++++++++++++++++++++++++---
+ 1 file changed, 25 insertions(+), 3 deletions(-)
 
 diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
-index 9ac51c3..aaf60be 100644
+index 9ac51c304..9e3dcb2df 100644
 --- a/sound/soc/qcom/qdsp6/q6afe.c
 +++ b/sound/soc/qcom/qdsp6/q6afe.c
-@@ -1038,6 +1038,13 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+@@ -1038,6 +1038,16 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
  				wake_up(&afe->wait);
  			}
  			break;
@@ -35,11 +25,14 @@ index 9ac51c3..aaf60be 100644
 +			wake_up(&afe->wait);
 +			break;
 +		case AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST:
++			afe->result.opcode = res->opcode;
++			afe->result.status = res->status;
++			wake_up(&afe->wait);
 +			break;
  		default:
  			dev_err(afe->dev, "Unknown cmd 0x%x\n",	res->opcode);
  			break;
-@@ -1901,6 +1908,9 @@ int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+@@ -1901,6 +1911,9 @@ int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
  	int ret = 0;
  	int pkt_size = APR_HDR_SIZE + sizeof(*vote_cfg);
  
@@ -49,7 +42,23 @@ index 9ac51c3..aaf60be 100644
  	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
  	if (!p)
  		return -ENOMEM;
-@@ -1936,6 +1946,9 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+@@ -1919,9 +1932,12 @@ int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 	vote_cfg->hw_block_id = hw_block_id;
+ 	vote_cfg->client_handle = client_handle;
+ 
+-	ret = apr_send_pkt(afe->apr, pkt);
+-	if (ret < 0)
+-		dev_err(afe->dev, "AFE failed to unvote (%d)\n", hw_block_id);
++	ret = afe_apr_send_pkt(afe, pkt, NULL,
++			       AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST,
++			       NULL);
++	if (ret)
++		dev_err(afe->dev, "AFE failed to unvote (%d): %d\n",
++			hw_block_id, ret);
+ 
+ 	return ret;
+ }
+@@ -1936,6 +1952,9 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
  	int ret = 0;
  	int pkt_size = APR_HDR_SIZE + sizeof(*vote_cfg);
  
@@ -59,7 +68,7 @@ index 9ac51c3..aaf60be 100644
  	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
  	if (!p)
  		return -ENOMEM;
-@@ -1985,6 +1998,9 @@ static int q6afe_probe(struct apr_device *adev)
+@@ -1985,6 +2004,9 @@ static int q6afe_probe(struct apr_device *adev)
  
  	dev_set_drvdata(dev, afe);
  

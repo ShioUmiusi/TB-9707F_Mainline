@@ -1,0 +1,57 @@
+From d182fac09f4ffb07ffccbf1999e09210430b2ece Mon Sep 17 00:00:00 2001
+From: Jiekai He <i@seaslug.moe>
+Date: Fri, 25 Dec 2026 00:19:31 +0800
+Subject: [PATCH] ASoC: soc-core: fix duplicate CODEC DAI name UAF (backport
+ 33a130f6ed8c)
+
+Backport upstream commit 33a130f6ed8c to prevent use-after-free when re-registering components with duplicate CODEC DAI names across sound card rebind.
+
+Signed-off-by: Jiekai He <i@seaslug.moe>
+---
+ sound/soc/soc-core.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/sound/soc/soc-core.c b/sound/soc/soc-core.c
+index b9c70268d..2ba53102a 100644
+--- a/sound/soc/soc-core.c
++++ b/sound/soc/soc-core.c
+@@ -3610,6 +3610,18 @@ void snd_soc_of_put_dai_link_codecs(struct snd_soc_dai_link *dai_link)
+ }
+ EXPORT_SYMBOL_GPL(snd_soc_of_put_dai_link_codecs);
+ 
++/* dai_name belongs to the component, which can unbind before the card. */
++static int snd_soc_of_dup_dai_name(struct device *dev,
++				   struct snd_soc_dai_link_component *dlc)
++{
++	if (!dlc->dai_name)
++		return 0;
++
++	dlc->dai_name = devm_kstrdup_const(dev, dlc->dai_name, GFP_KERNEL);
++
++	return dlc->dai_name ? 0 : -ENOMEM;
++}
++
+ /*
+  * snd_soc_of_get_dai_link_codecs - Parse a list of CODECs in the devicetree
+  * @dev: Card device
+@@ -3639,6 +3651,8 @@ int snd_soc_of_get_dai_link_codecs(struct device *dev,
+ 	/* Parse the list */
+ 	for_each_link_codecs(dai_link, index, component) {
+ 		ret = snd_soc_of_get_dlc(of_node, NULL, component, index);
++		if (!ret)
++			ret = snd_soc_of_dup_dai_name(dev, component);
+ 		if (ret)
+ 			goto err;
+ 	}
+@@ -3694,6 +3708,8 @@ int snd_soc_of_get_dai_link_cpus(struct device *dev,
+ 	/* Parse the list */
+ 	for_each_link_cpus(dai_link, index, component) {
+ 		ret = snd_soc_of_get_dlc(of_node, NULL, component, index);
++		if (!ret)
++			ret = snd_soc_of_dup_dai_name(dev, component);
+ 		if (ret)
+ 			goto err;
+ 	}
+-- 
+2.43.0
+

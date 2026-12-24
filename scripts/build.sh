@@ -78,6 +78,7 @@ echo "==> dts/ (board dts + dtsi)"
 if [ -d "$SRCDIR/dts" ]; then
 	cp "$SRCDIR"/dts/sm8250-lenovo-tb9707f.dts \
 	   "$SRCDIR"/dts/sm8250-lenovo-tb9707f.dtsi \
+	   "$SRCDIR"/dts/s5k4h7.dtsi \
 	   arch/arm64/boot/dts/qcom/
 fi
 

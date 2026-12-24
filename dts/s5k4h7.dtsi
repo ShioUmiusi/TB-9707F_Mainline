@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-2.0-only
+&tlmm {
+	front_active: tb9707f-s5k4h7-active-state {
+		clock-pins {
+			pins = "gpio95";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+		reset-pins {
+			pins = "gpio109";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+	front_idle: tb9707f-s5k4h7-sleep-state {
+		clock-pins {
+			pins = "gpio95";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+		reset-pins {
+			pins = "gpio109";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+};
+
+&cci0_i2c1 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	camera@10 {
+		compatible = "samsung,s5k4h7";
+		reg = <0x10>;
+		orientation = <0>;
+		pinctrl-names = "front-active", "front-idle";
+		pinctrl-0 = <&front_active>;
+		pinctrl-1 = <&front_idle>;
+		reset-gpios = <&tlmm 109 GPIO_ACTIVE_LOW>;
+		clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		clock-names = "mclk";
+		vio-supply = <&camera_vio_ldo>;
+		vana-supply = <&camera_vana_ldo>;
+		vdig-supply = <&camera_vdig_ldo>;
+		port {
+			front_out: endpoint {
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+				bus-type = <4>;
+				link-frequencies = /bits/ 64 <356000000>;
+				remote-endpoint = <&front_in>;
+			};
+		};
+	};
+};
+
+&camss {
+	ports {
+		port@3 {
+			reg = <3>;
+			front_in: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <4>;
+				link-frequencies = /bits/ 64 <356000000>;
+				remote-endpoint = <&front_out>;
+			};
+		};
+	};
+};

@@ -1,0 +1,2811 @@
+From 3e83a5a001f5495e656e92c75ea7111d346de4f5 Mon Sep 17 00:00:00 2001
+From: Jiekai He <i@seaslug.moe>
+Date: Fri, 25 Dec 2026 00:19:30 +0800
+Subject: [PATCH] ASoC: qcom: qdsp6: harden APR/Q6/LPASS lifecycle, ADSP
+ readiness, and prepare rollback
+
+Add bounded Q6 APR wait helpers (q6wait.h), abort in-flight waits on APR/ADSP teardown, retry q6core readiness and check ADSP ready before version queries, roll back q6asm-dai prepare on failure, and align LPASS macro/LPI pinctrl lifecycle across ADSP restarts.
+
+Signed-off-by: Jiekai He <i@seaslug.moe>
+---
+ drivers/base/power/clock_ops.c                |  82 ++++--
+ .../pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c   |   2 +-
+ drivers/soc/qcom/apr.c                        | 239 ++++++++++--------
+ include/linux/pm_clock.h                      |   2 +
+ sound/soc/codecs/lpass-rx-macro.c             |   2 +-
+ sound/soc/codecs/lpass-tx-macro.c             |   2 +-
+ sound/soc/codecs/lpass-va-macro.c             |   2 +-
+ sound/soc/qcom/qdsp6/q6adm.c                  | 137 +++++-----
+ sound/soc/qcom/qdsp6/q6afe-clocks.c           |  45 +++-
+ sound/soc/qcom/qdsp6/q6afe-dai.c              |  94 +++----
+ sound/soc/qcom/qdsp6/q6afe.c                  | 121 ++++++---
+ sound/soc/qcom/qdsp6/q6asm-dai.c              |  58 +++--
+ sound/soc/qcom/qdsp6/q6asm.c                  | 213 +++++++++++-----
+ sound/soc/qcom/qdsp6/q6core.c                 | 146 ++++++-----
+ sound/soc/qcom/qdsp6/q6routing.c              | 142 ++++++-----
+ sound/soc/qcom/qdsp6/q6routing.h              |   5 +-
+ sound/soc/qcom/qdsp6/q6wait.h                 |  30 +++
+ 17 files changed, 829 insertions(+), 493 deletions(-)
+ create mode 100644 sound/soc/qcom/qdsp6/q6wait.h
+
+diff --git a/drivers/base/power/clock_ops.c b/drivers/base/power/clock_ops.c
+index 59bb37e82..83cfdb30a 100644
+--- a/drivers/base/power/clock_ops.c
++++ b/drivers/base/power/clock_ops.c
+@@ -25,6 +25,7 @@ enum pce_status {
+ 	PCE_STATUS_ACQUIRED,
+ 	PCE_STATUS_PREPARED,
+ 	PCE_STATUS_ENABLED,
++	PCE_STATUS_STARTING,
+ 	PCE_STATUS_ERROR,
+ };
+ 
+@@ -144,7 +145,7 @@ static void pm_clk_op_unlock(struct pm_subsys_data *psd, unsigned long *flags)
+  * @dev: The device for the given clock
+  * @ce: PM clock entry corresponding to the clock.
+  */
+-static inline void __pm_clk_enable(struct device *dev, struct pm_clock_entry *ce)
++static inline int __pm_clk_enable(struct device *dev, struct pm_clock_entry *ce)
+ {
+ 	int ret;
+ 
+@@ -155,14 +156,17 @@ static inline void __pm_clk_enable(struct device *dev, struct pm_clock_entry *ce
+ 	case PCE_STATUS_PREPARED:
+ 		ret = clk_enable(ce->clk);
+ 		break;
++	case PCE_STATUS_ENABLED:
++		return 0;
+ 	default:
+-		return;
++		return -EIO;
+ 	}
+ 	if (!ret)
+ 		ce->status = PCE_STATUS_ENABLED;
+ 	else
+ 		dev_err(dev, "%s: failed to enable clk %p, error %d\n",
+ 			__func__, ce->clk, ret);
++	return ret;
+ }
+ 
+ /**
+@@ -463,6 +467,17 @@ int devm_pm_clk_create(struct device *dev)
+ }
+ EXPORT_SYMBOL_GPL(devm_pm_clk_create);
+ 
++static void pm_clk_stop(struct pm_clock_entry *ce)
++{
++	if (ce->enabled_when_prepared) {
++		clk_disable_unprepare(ce->clk);
++		ce->status = PCE_STATUS_ACQUIRED;
++	} else {
++		clk_disable(ce->clk);
++		ce->status = PCE_STATUS_PREPARED;
++	}
++}
++
+ /**
+  * pm_clk_suspend - Disable clocks in a device's PM clock list.
+  * @dev: Device to disable the clocks for.
+@@ -484,15 +499,8 @@ int pm_clk_suspend(struct device *dev)
+ 		return ret;
+ 
+ 	list_for_each_entry_reverse(ce, &psd->clock_list, node) {
+-		if (ce->status == PCE_STATUS_ENABLED) {
+-			if (ce->enabled_when_prepared) {
+-				clk_disable_unprepare(ce->clk);
+-				ce->status = PCE_STATUS_ACQUIRED;
+-			} else {
+-				clk_disable(ce->clk);
+-				ce->status = PCE_STATUS_PREPARED;
+-			}
+-		}
++		if (ce->status == PCE_STATUS_ENABLED)
++			pm_clk_stop(ce);
+ 	}
+ 
+ 	pm_clk_op_unlock(psd, &flags);
+@@ -501,11 +509,7 @@ int pm_clk_suspend(struct device *dev)
+ }
+ EXPORT_SYMBOL_GPL(pm_clk_suspend);
+ 
+-/**
+- * pm_clk_resume - Enable clocks in a device's PM clock list.
+- * @dev: Device to enable the clocks for.
+- */
+-int pm_clk_resume(struct device *dev)
++static int pm_clk_resume_list(struct device *dev, bool strict)
+ {
+ 	struct pm_subsys_data *psd = dev_to_psd(dev);
+ 	struct pm_clock_entry *ce;
+@@ -521,12 +525,52 @@ int pm_clk_resume(struct device *dev)
+ 	if (ret)
+ 		return ret;
+ 
+-	list_for_each_entry(ce, &psd->clock_list, node)
+-		__pm_clk_enable(dev, ce);
++	list_for_each_entry(ce, &psd->clock_list, node) {
++		if (ce->status == PCE_STATUS_ENABLED)
++			continue;
++		ret = __pm_clk_enable(dev, ce);
++		if (!strict)
++			continue;
++		if (ret)
++			break;
++		/* Only this invocation owns these entries under the list lock. */
++		ce->status = PCE_STATUS_STARTING;
++	}
++
++	if (strict) {
++		list_for_each_entry_reverse(ce, &psd->clock_list, node) {
++			if (ce->status != PCE_STATUS_STARTING)
++				continue;
++			if (ret)
++				pm_clk_stop(ce);
++			else
++				ce->status = PCE_STATUS_ENABLED;
++		}
++	}
+ 
+ 	pm_clk_op_unlock(psd, &flags);
++	return strict ? ret : 0;
++}
+ 
+-	return 0;
++/**
++ * pm_clk_resume_checked - Fail resume if any required clock fails
++ * @dev: Device whose clocks must all be running before register access
++ *
++ * Return: Zero on success or a negative error after unwinding new enables.
++ */
++int pm_clk_resume_checked(struct device *dev)
++{
++	return pm_clk_resume_list(dev, true);
++}
++EXPORT_SYMBOL_GPL(pm_clk_resume_checked);
++
++/**
++ * pm_clk_resume - Enable clocks in a device's PM clock list.
++ * @dev: Device to enable the clocks for.
++ */
++int pm_clk_resume(struct device *dev)
++{
++	return pm_clk_resume_list(dev, false);
+ }
+ EXPORT_SYMBOL_GPL(pm_clk_resume);
+ 
+diff --git a/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c b/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c
+index 454de788b..c2003ffb1 100644
+--- a/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c
++++ b/drivers/pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c
+@@ -137,7 +137,7 @@ static const struct of_device_id lpi_pinctrl_of_match[] = {
+ MODULE_DEVICE_TABLE(of, lpi_pinctrl_of_match);
+ 
+ static const struct dev_pm_ops lpi_pinctrl_pm_ops = {
+-	RUNTIME_PM_OPS(pm_clk_suspend, pm_clk_resume, NULL)
++	RUNTIME_PM_OPS(pm_clk_suspend, pm_clk_resume_checked, NULL)
+ };
+ 
+ static struct platform_driver lpi_pinctrl_driver = {
+diff --git a/drivers/soc/qcom/apr.c b/drivers/soc/qcom/apr.c
+index ea7f83916..5c83f4895 100644
+--- a/drivers/soc/qcom/apr.c
++++ b/drivers/soc/qcom/apr.c
+@@ -29,6 +29,9 @@ struct packet_router {
+ 	struct device *dev;
+ 	spinlock_t svcs_lock;
+ 	spinlock_t rx_lock;
++	/* APR service IDs are fixed; GPR ports use svcs_idr. */
++	struct apr_device *services[APR_SVC_MAX];
++	DECLARE_BITMAP(ready, APR_SVC_MAX);
+ 	struct idr svcs_idr;
+ 	int dest_domain_id;
+ 	int type;
+@@ -39,6 +42,7 @@ struct packet_router {
+ };
+ 
+ struct apr_rx_buf {
++	struct apr_device *adev;
+ 	struct list_head node;
+ 	int len;
+ 	uint8_t buf[] __counted_by(len);
+@@ -54,12 +58,22 @@ struct apr_rx_buf {
+  */
+ int apr_send_pkt(struct apr_device *adev, struct apr_pkt *pkt)
+ {
+-	struct packet_router *apr = dev_get_drvdata(adev->dev.parent);
++	struct packet_router *apr;
+ 	struct apr_hdr *hdr;
+-	unsigned long flags;
+ 	int ret;
+ 
+-	spin_lock_irqsave(&adev->svc.lock, flags);
++	guard(rcu)();
++	apr = dev_get_drvdata(adev->dev.parent);
++	if (!apr || apr != adev->svc.pr || adev->svc_id >= APR_SVC_MAX)
++		return -ENODEV;
++
++	guard(spinlock_irqsave)(&adev->svc.lock);
++	scoped_guard(spinlock, &apr->rx_lock) {
++		if (apr->services[adev->svc_id] != adev)
++			return -ENODEV;
++		/* Probe can send a synchronous request before returning. */
++		__set_bit(adev->svc_id, apr->ready);
++	}
+ 
+ 	hdr = &pkt->hdr;
+ 	hdr->src_domain = APR_DOMAIN_APPS;
+@@ -68,7 +82,6 @@ int apr_send_pkt(struct apr_device *adev, struct apr_pkt *pkt)
+ 	hdr->dest_svc = adev->svc.id;
+ 
+ 	ret = rpmsg_trysend(apr->ch, pkt, hdr->pkt_size);
+-	spin_unlock_irqrestore(&adev->svc.lock, flags);
+ 
+ 	return ret ? ret : hdr->pkt_size;
+ }
+@@ -161,9 +174,13 @@ static void apr_dev_release(struct device *dev)
+ static int apr_callback(struct rpmsg_device *rpdev, void *buf,
+ 				  int len, void *priv, u32 addr)
+ {
+-	struct packet_router *apr = dev_get_drvdata(&rpdev->dev);
+-	struct apr_rx_buf *abuf;
+-	unsigned long flags;
++	struct packet_router *apr;
++	struct apr_rx_buf *abuf __free(kfree) = NULL;
++
++	guard(rcu)();
++	apr = dev_get_drvdata(&rpdev->dev);
++	if (!apr)
++		return -ENODEV;
+ 
+ 	if (len <= APR_HDR_SIZE) {
+ 		dev_err(apr->dev, "APR: Improper apr pkt received:%p %d\n",
+@@ -178,10 +195,16 @@ static int apr_callback(struct rpmsg_device *rpdev, void *buf,
+ 	abuf->len = len;
+ 	memcpy(abuf->buf, buf, len);
+ 
+-	spin_lock_irqsave(&apr->rx_lock, flags);
+-	list_add_tail(&abuf->node, &apr->rx_list);
+-	spin_unlock_irqrestore(&apr->rx_lock, flags);
++	guard(spinlock_irqsave)(&apr->rx_lock);
++	if (apr->type == PR_TYPE_APR) {
++		u8 id = ((struct apr_hdr *)buf)->dest_svc;
+ 
++		if (id >= APR_SVC_MAX || !test_bit(id, apr->ready))
++			return -ENODEV;
++		abuf->adev = apr->services[id];
++	}
++	list_add_tail(&abuf->node, &apr->rx_list);
++	retain_and_null_ptr(abuf);
+ 	queue_work(apr->rxwq, &apr->rx_work);
+ 
+ 	return 0;
+@@ -189,13 +212,11 @@ static int apr_callback(struct rpmsg_device *rpdev, void *buf,
+ 
+ static int apr_do_rx_callback(struct packet_router *apr, struct apr_rx_buf *abuf)
+ {
+-	uint16_t hdr_size, msg_type, ver, svc_id;
+-	struct pkt_router_svc *svc;
+-	struct apr_device *adev;
+-	struct apr_driver *adrv = NULL;
++	uint16_t hdr_size, msg_type, ver;
++	struct apr_device *adev = abuf->adev;
++	struct apr_driver *adrv = to_apr_driver(adev->dev.driver);
+ 	struct apr_resp_pkt resp;
+ 	struct apr_hdr *hdr;
+-	unsigned long flags;
+ 	void *buf = abuf->buf;
+ 	int len = abuf->len;
+ 
+@@ -205,7 +226,7 @@ static int apr_do_rx_callback(struct packet_router *apr, struct apr_rx_buf *abuf
+ 		return -EINVAL;
+ 
+ 	hdr_size = APR_HDR_FIELD_SIZE_BYTES(hdr->hdr_field);
+-	if (hdr_size < APR_HDR_SIZE) {
++	if (hdr_size < APR_HDR_SIZE || hdr_size > len) {
+ 		dev_err(apr->dev, "APR: Wrong hdr size:%d\n", hdr_size);
+ 		return -EINVAL;
+ 	}
+@@ -229,21 +250,6 @@ static int apr_do_rx_callback(struct packet_router *apr, struct apr_rx_buf *abuf
+ 		return -EINVAL;
+ 	}
+ 
+-	svc_id = hdr->dest_svc;
+-	spin_lock_irqsave(&apr->svcs_lock, flags);
+-	svc = idr_find(&apr->svcs_idr, svc_id);
+-	if (svc && svc->dev->driver) {
+-		adev = svc_to_apr_device(svc);
+-		adrv = to_apr_driver(adev->dev.driver);
+-	}
+-	spin_unlock_irqrestore(&apr->svcs_lock, flags);
+-
+-	if (!adrv || !adev) {
+-		dev_err(apr->dev, "APR: service is not registered (%d)\n",
+-			svc_id);
+-		return -EINVAL;
+-	}
+-
+ 	resp.hdr = *hdr;
+ 	resp.payload_size = hdr->pkt_size - hdr_size;
+ 
+@@ -318,23 +324,19 @@ static void apr_rxwq(struct work_struct *work)
+ 	struct apr_rx_buf *abuf, *b;
+ 	unsigned long flags;
+ 
+-	if (!list_empty(&apr->rx_list)) {
+-		list_for_each_entry_safe(abuf, b, &apr->rx_list, node) {
+-			switch (apr->type) {
+-			case PR_TYPE_APR:
+-				apr_do_rx_callback(apr, abuf);
+-				break;
+-			case PR_TYPE_GPR:
+-				gpr_do_rx_callback(apr, abuf);
+-				break;
+-			default:
+-				break;
+-			}
+-			spin_lock_irqsave(&apr->rx_lock, flags);
+-			list_del(&abuf->node);
+-			spin_unlock_irqrestore(&apr->rx_lock, flags);
+-			kfree(abuf);
+-		}
++	LIST_HEAD(batch);
++
++	spin_lock_irqsave(&apr->rx_lock, flags);
++	list_splice_init(&apr->rx_list, &batch);
++	spin_unlock_irqrestore(&apr->rx_lock, flags);
++
++	list_for_each_entry_safe(abuf, b, &batch, node) {
++		list_del(&abuf->node);
++		if (apr->type == PR_TYPE_APR)
++			apr_do_rx_callback(apr, abuf);
++		else
++			gpr_do_rx_callback(apr, abuf);
++		kfree(abuf);
+ 	}
+ }
+ 
+@@ -361,15 +363,49 @@ static int apr_device_match(struct device *dev, const struct device_driver *drv)
+ 	return 0;
+ }
+ 
++static void apr_detach_service(struct apr_device *adev)
++{
++	struct packet_router *apr = adev->svc.pr;
++
++	/* Serialize with sends and stop enqueue before draining callbacks. */
++	scoped_guard(spinlock_irqsave, &adev->svc.lock) {
++		guard(spinlock)(&apr->rx_lock);
++
++		__clear_bit(adev->svc_id, apr->ready);
++		apr->services[adev->svc_id] = NULL;
++	}
++	flush_work(&apr->rx_work);
++}
++
+ static int apr_device_probe(struct device *dev)
+ {
+ 	struct apr_device *adev = to_apr_device(dev);
+ 	struct apr_driver *adrv = to_apr_driver(dev->driver);
++	struct packet_router *apr = adev->svc.pr;
+ 	int ret;
+ 
++	if (apr->type == PR_TYPE_APR) {
++		guard(spinlock_irqsave)(&apr->rx_lock);
++
++		if (adev->svc_id >= APR_SVC_MAX || !adrv->callback)
++			return -EINVAL;
++		if (apr->services[adev->svc_id])
++			return -EBUSY;
++		apr->services[adev->svc_id] = adev;
++	}
++
+ 	ret = adrv->probe(adev);
+-	if (!ret)
++	if (apr->type == PR_TYPE_APR) {
++		if (ret) {
++			apr_detach_service(adev);
++		} else {
++			guard(spinlock_irqsave)(&apr->rx_lock);
++
++			__set_bit(adev->svc_id, apr->ready);
++		}
++	} else if (!ret) {
+ 		adev->svc.callback = adrv->gpr_callback;
++	}
+ 
+ 	return ret;
+ }
+@@ -380,8 +416,12 @@ static void apr_device_remove(struct device *dev)
+ 	struct apr_driver *adrv = to_apr_driver(dev->driver);
+ 	struct packet_router *apr = dev_get_drvdata(adev->dev.parent);
+ 
++	if (apr->type == PR_TYPE_APR)
++		apr_detach_service(adev);
+ 	if (adrv->remove)
+ 		adrv->remove(adev);
++	if (apr->type == PR_TYPE_APR)
++		return;
+ 	spin_lock(&apr->svcs_lock);
+ 	idr_remove(&apr->svcs_idr, adev->svc.id);
+ 	spin_unlock(&apr->svcs_lock);
+@@ -430,36 +470,26 @@ static int apr_add_device(struct device *dev, struct device_node *np,
+ 	spin_lock_init(&svc->lock);
+ 
+ 	adev->domain_id = domain_id;
++	device_initialize(&adev->dev);
++	adev->dev.release = apr_dev_release;
+ 
+ 	if (np)
+ 		snprintf(adev->name, APR_NAME_SIZE, "%pOFn", np);
+ 
+-	switch (apr->type) {
+-	case PR_TYPE_APR:
+-		dev_set_name(&adev->dev, "aprsvc:%s:%x:%x", adev->name,
+-			     domain_id, svc_id);
+-		break;
+-	case PR_TYPE_GPR:
+-		dev_set_name(&adev->dev, "gprsvc:%s:%x:%x", adev->name,
+-			     domain_id, svc_id);
+-		break;
+-	default:
+-		break;
++	if (apr->type != PR_TYPE_GPR &&
++	    (apr->type != PR_TYPE_APR || svc_id >= APR_SVC_MAX)) {
++		ret = -EINVAL;
++		goto out;
+ 	}
++	ret = dev_set_name(&adev->dev, "%ssvc:%s:%x:%x",
++			   apr->type == PR_TYPE_APR ? "apr" : "gpr",
++			   adev->name, domain_id, svc_id);
++	if (ret)
++		goto out;
+ 
+ 	adev->dev.bus = &aprbus;
+ 	adev->dev.parent = dev;
+ 	adev->dev.of_node = np;
+-	adev->dev.release = apr_dev_release;
+-	adev->dev.driver = NULL;
+-
+-	spin_lock(&apr->svcs_lock);
+-	ret = idr_alloc(&apr->svcs_idr, svc, svc_id, svc_id + 1, GFP_ATOMIC);
+-	spin_unlock(&apr->svcs_lock);
+-	if (ret < 0) {
+-		dev_err(dev, "idr_alloc failed: %d\n", ret);
+-		goto out;
+-	}
+ 
+ 	/* Protection domain is optional, it does not exist on older platforms */
+ 	ret = of_property_read_string_index(np, "qcom,protection-domain",
+@@ -471,13 +501,25 @@ static int apr_add_device(struct device *dev, struct device_node *np,
+ 
+ 	dev_info(dev, "Adding APR/GPR dev: %s\n", dev_name(&adev->dev));
+ 
+-	ret = device_register(&adev->dev);
+-	if (ret) {
+-		dev_err(dev, "device_register failed: %d\n", ret);
+-		put_device(&adev->dev);
++	if (apr->type == PR_TYPE_GPR) {
++		guard(spinlock)(&apr->svcs_lock);
++
++		ret = idr_alloc(&apr->svcs_idr, svc, svc_id, svc_id + 1, GFP_ATOMIC);
++		if (ret < 0)
++			goto out;
+ 	}
+ 
++	ret = device_add(&adev->dev);
++	if (!ret)
++		return 0;
++
++	if (apr->type == PR_TYPE_GPR) {
++		guard(spinlock)(&apr->svcs_lock);
++
++		idr_remove(&apr->svcs_idr, svc_id);
++	}
+ out:
++	put_device(&adev->dev);
+ 	return ret;
+ }
+ 
+@@ -564,12 +606,11 @@ static int apr_remove_device(struct device *dev, void *svc_path)
+ {
+ 	struct apr_device *adev = to_apr_device(dev);
+ 
+-	if (svc_path && adev->service_path) {
+-		if (!strcmp(adev->service_path, (char *)svc_path))
+-			device_unregister(&adev->dev);
+-	} else {
+-		device_unregister(&adev->dev);
+-	}
++	/* Match the same set that of_register_apr_devices() will rebuild. */
++	if (svc_path && (!adev->service_path || strcmp(adev->service_path, svc_path)))
++		return 0;
++
++	device_unregister(dev);
+ 
+ 	return 0;
+ }
+@@ -588,6 +629,18 @@ static void apr_pd_status(int state, char *svc_path, void *priv)
+ 	}
+ }
+ 
++static void apr_remove(struct rpmsg_device *rpdev)
++{
++	struct packet_router *apr = dev_get_drvdata(&rpdev->dev);
++
++	pdr_handle_release(apr->pdr);
++	device_for_each_child(&rpdev->dev, NULL, apr_remove_device);
++	dev_set_drvdata(&rpdev->dev, NULL);
++	synchronize_rcu();
++	destroy_workqueue(apr->rxwq);
++	idr_destroy(&apr->svcs_idr);
++}
++
+ static int apr_probe(struct rpmsg_device *rpdev)
+ {
+ 	struct device *dev = &rpdev->dev;
+@@ -614,7 +667,6 @@ static int apr_probe(struct rpmsg_device *rpdev)
+ 		return ret;
+ 	}
+ 
+-	dev_set_drvdata(dev, apr);
+ 	apr->ch = rpdev->ept;
+ 	apr->dev = dev;
+ 	apr->rxwq = create_singlethread_workqueue("qcom_apr_rx");
+@@ -628,7 +680,8 @@ static int apr_probe(struct rpmsg_device *rpdev)
+ 	if (IS_ERR(apr->pdr)) {
+ 		dev_err(dev, "Failed to init PDR handle\n");
+ 		ret = PTR_ERR(apr->pdr);
+-		goto destroy_wq;
++		destroy_workqueue(apr->rxwq);
++		return ret;
+ 	}
+ 
+ 	INIT_LIST_HEAD(&apr->rx_list);
+@@ -636,30 +689,16 @@ static int apr_probe(struct rpmsg_device *rpdev)
+ 	spin_lock_init(&apr->svcs_lock);
+ 	idr_init(&apr->svcs_idr);
+ 
++	dev_set_drvdata(dev, apr);
+ 	ret = of_apr_add_pd_lookups(dev);
+ 	if (ret)
+-		goto handle_release;
+-
+-	of_register_apr_devices(dev, NULL);
+-
+-	return 0;
++		apr_remove(rpdev);
++	else
++		of_register_apr_devices(dev, NULL);
+ 
+-handle_release:
+-	pdr_handle_release(apr->pdr);
+-destroy_wq:
+-	destroy_workqueue(apr->rxwq);
+ 	return ret;
+ }
+ 
+-static void apr_remove(struct rpmsg_device *rpdev)
+-{
+-	struct packet_router *apr = dev_get_drvdata(&rpdev->dev);
+-
+-	pdr_handle_release(apr->pdr);
+-	device_for_each_child(&rpdev->dev, NULL, apr_remove_device);
+-	destroy_workqueue(apr->rxwq);
+-}
+-
+ /*
+  * __apr_driver_register() - Client driver registration with aprbus
+  *
+diff --git a/include/linux/pm_clock.h b/include/linux/pm_clock.h
+index c3b46fa35..c53edd3d9 100644
+--- a/include/linux/pm_clock.h
++++ b/include/linux/pm_clock.h
+@@ -45,6 +45,7 @@ extern int of_pm_clk_add_clks(struct device *dev);
+ extern void pm_clk_remove_clk(struct device *dev, struct clk *clk);
+ extern int pm_clk_suspend(struct device *dev);
+ extern int pm_clk_resume(struct device *dev);
++extern int pm_clk_resume_checked(struct device *dev);
+ extern int devm_pm_clk_create(struct device *dev);
+ #else
+ static inline bool pm_clk_no_clocks(struct device *dev)
+@@ -76,6 +77,7 @@ static inline int of_pm_clk_add_clks(struct device *dev)
+ }
+ #define pm_clk_suspend	NULL
+ #define pm_clk_resume	NULL
++#define pm_clk_resume_checked NULL
+ static inline void pm_clk_remove_clk(struct device *dev, struct clk *clk)
+ {
+ }
+diff --git a/sound/soc/codecs/lpass-rx-macro.c b/sound/soc/codecs/lpass-rx-macro.c
+index 282a6aaa9..ff353baea 100644
+--- a/sound/soc/codecs/lpass-rx-macro.c
++++ b/sound/soc/codecs/lpass-rx-macro.c
+@@ -3977,7 +3977,7 @@ static int rx_macro_runtime_resume(struct device *dev)
+ 	struct rx_macro *rx = dev_get_drvdata(dev);
+ 	int ret;
+ 
+-	ret = pm_clk_resume(dev);
++	ret = pm_clk_resume_checked(dev);
+ 	if (ret) {
+ 		regcache_cache_only(rx->regmap, true);
+ 		regcache_mark_dirty(rx->regmap);
+diff --git a/sound/soc/codecs/lpass-tx-macro.c b/sound/soc/codecs/lpass-tx-macro.c
+index a8e83eb60..13d9e5aa7 100644
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -2415,7 +2415,7 @@ static int tx_macro_runtime_resume(struct device *dev)
+ 	struct tx_macro *tx = dev_get_drvdata(dev);
+ 	int ret;
+ 
+-	ret = pm_clk_resume(dev);
++	ret = pm_clk_resume_checked(dev);
+ 	if (ret) {
+ 		regcache_cache_only(tx->regmap, true);
+ 		regcache_mark_dirty(tx->regmap);
+diff --git a/sound/soc/codecs/lpass-va-macro.c b/sound/soc/codecs/lpass-va-macro.c
+index dbc5795b9..2910e9601 100644
+--- a/sound/soc/codecs/lpass-va-macro.c
++++ b/sound/soc/codecs/lpass-va-macro.c
+@@ -1739,7 +1739,7 @@ static int va_macro_runtime_resume(struct device *dev)
+ 	struct va_macro *va = dev_get_drvdata(dev);
+ 	int ret, sret;
+ 
+-	ret = pm_clk_resume(dev);
++	ret = pm_clk_resume_checked(dev);
+ 	if (ret) {
+ 		regcache_cache_only(va->regmap, true);
+ 		regcache_mark_dirty(va->regmap);
+diff --git a/sound/soc/qcom/qdsp6/q6adm.c b/sound/soc/qcom/qdsp6/q6adm.c
+index 7b1dd689d..469a3977a 100644
+--- a/sound/soc/qcom/qdsp6/q6adm.c
++++ b/sound/soc/qcom/qdsp6/q6adm.c
+@@ -18,6 +18,7 @@
+ #include "q6adm.h"
+ #include "q6afe.h"
+ #include "q6core.h"
++#include "q6wait.h"
+ #include "q6dsp-common.h"
+ #include "q6dsp-errno.h"
+ 
+@@ -29,7 +30,6 @@
+ #define TIMEOUT_MS 1000
+ #define RESET_COPP_ID 99
+ #define INVALID_COPP_ID 0xFF
+-#define ADM_CMD_COPP_OPEN_END_POINT_ID_2_IGNORE	0xFFFF
+ /* Definition for a legacy device session. */
+ #define ADM_LEGACY_DEVICE_SESSION	0
+ #define ADM_MATRIX_ID_AUDIO_RX		0
+@@ -49,7 +49,6 @@ struct q6copp {
+ 
+ 	struct aprv2_ibasic_rsp_result_t result;
+ 	struct kref refcount;
+-	wait_queue_head_t wait;
+ 	struct list_head node;
+ 	struct q6adm *adm;
+ };
+@@ -63,7 +62,7 @@ struct q6adm {
+ 	spinlock_t copps_list_lock;
+ 	struct aprv2_ibasic_rsp_result_t result;
+ 	struct mutex lock;
+-	wait_queue_head_t matrix_map_wait;
++	struct q6wait txn;
+ };
+ 
+ struct q6adm_cmd_device_open_v5 {
+@@ -88,26 +87,16 @@ struct q6adm_session_map_node_v5 {
+ 	u16 num_copps;
+ } __packed;
+ 
+-static struct q6copp *q6adm_find_copp(struct q6adm *adm, int port_idx,
+-				  int copp_idx)
++static struct q6copp *q6adm_find_copp_locked(struct q6adm *adm, int port, int idx)
+ {
+ 	struct q6copp *c;
+-	struct q6copp *ret = NULL;
+-	unsigned long flags;
+-
+-	spin_lock_irqsave(&adm->copps_list_lock, flags);
+-	list_for_each_entry(c, &adm->copps_list, node) {
+-		if ((port_idx == c->afe_port) && (copp_idx == c->copp_idx)) {
+-			ret = c;
+-			kref_get(&c->refcount);
+-			break;
+-		}
+-	}
+-
+-	spin_unlock_irqrestore(&adm->copps_list_lock, flags);
+ 
+-	return ret;
++	lockdep_assert_held(&adm->copps_list_lock);
++	list_for_each_entry(c, &adm->copps_list, node)
++		if (port == c->afe_port && idx == c->copp_idx)
++			return c;
+ 
++	return NULL;
+ }
+ 
+ static int q6adm_apr_send_copp_pkt(struct q6adm *adm, struct q6copp *copp,
+@@ -117,27 +106,28 @@ static int q6adm_apr_send_copp_pkt(struct q6adm *adm, struct q6copp *copp,
+ 	uint32_t opcode = pkt->hdr.opcode;
+ 	int ret;
+ 
++	ACQUIRE(rwsem_read_try, active)(&adm->txn.active);
++	if (ACQUIRE_ERR(rwsem_read_try, &active) || READ_ONCE(adm->txn.stopping))
++		return -ENODEV;
++
+ 	mutex_lock(&adm->lock);
+ 	copp->result.opcode = 0;
+ 	copp->result.status = 0;
+ 	ret = apr_send_pkt(adm->apr, pkt);
+ 	if (ret < 0) {
+ 		dev_err(dev, "Failed to send APR packet\n");
+-		ret = -EINVAL;
+ 		goto err;
+ 	}
+ 
+-	/* Wait for the callback with copp id */
+-	if (rsp_opcode)
+-		ret = wait_event_timeout(copp->wait,
+-					 (copp->result.opcode == opcode) ||
+-					 (copp->result.opcode == rsp_opcode),
+-					 msecs_to_jiffies(TIMEOUT_MS));
+-	else
+-		ret = wait_event_timeout(copp->wait,
+-					 (copp->result.opcode == opcode),
+-					 msecs_to_jiffies(TIMEOUT_MS));
+-
++	ret = wait_event_timeout(adm->txn.queue,
++				 READ_ONCE(adm->txn.stopping) ||
++				 copp->result.opcode == opcode ||
++				 (rsp_opcode && copp->result.opcode == rsp_opcode),
++				 msecs_to_jiffies(TIMEOUT_MS));
++	if (READ_ONCE(adm->txn.stopping)) {
++		ret = -ENODEV;
++		goto err;
++	}
+ 	if (!ret) {
+ 		dev_err(dev, "ADM copp cmd timedout\n");
+ 		ret = -ETIMEDOUT;
+@@ -219,18 +209,19 @@ static int q6adm_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 		}
+ 		switch (result->opcode) {
+ 		case ADM_CMD_DEVICE_OPEN_V5:
+-		case ADM_CMD_DEVICE_CLOSE_V5:
+-			list_for_each_entry(copp, &adm->copps_list, node) {
+-				if ((port_idx == copp->afe_port) && (copp_idx == copp->copp_idx)) {
+-					copp->result = *result;
+-					wake_up(&copp->wait);
+-					break;
+-				}
++		case ADM_CMD_DEVICE_CLOSE_V5: {
++			guard(spinlock_irqsave)(&adm->copps_list_lock);
++
++			copp = q6adm_find_copp_locked(adm, port_idx, copp_idx);
++			if (copp) {
++				copp->result = *result;
++				wake_up(&adm->txn.queue);
+ 			}
+ 			break;
++		}
+ 		case ADM_CMD_MATRIX_MAP_ROUTINGS_V5:
+ 			adm->result = *result;
+-			wake_up(&adm->matrix_map_wait);
++			wake_up(&adm->txn.queue);
+ 			break;
+ 
+ 		default:
+@@ -247,22 +238,19 @@ static int q6adm_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 			u16 reserved;
+ 		} __packed *open = data->payload;
+ 
+-		copp = q6adm_find_copp(adm, port_idx, copp_idx);
+-		if (!copp)
++		/* A last put would synchronously wait for this same RX worker. */
++		guard(spinlock_irqsave)(&adm->copps_list_lock);
++
++		copp = q6adm_find_copp_locked(adm, port_idx, copp_idx);
++		if (!copp || data->payload_size < sizeof(*open))
+ 			return 0;
+ 
+-		if (open->copp_id == INVALID_COPP_ID) {
+-			dev_err(&adev->dev, "Invalid coppid rxed %d\n",
+-				open->copp_id);
+-			copp->result.status = ADSP_EBADPARAM;
+-			wake_up(&copp->wait);
+-			kref_put(&copp->refcount, q6adm_free_copp);
+-			break;
+-		}
++		if (open->status || open->copp_id == INVALID_COPP_ID)
++			copp->result.status = open->status ?: ADSP_EBADPARAM;
++		else
++			copp->id = open->copp_id;
+ 		copp->result.opcode = hdr->opcode;
+-		copp->id = open->copp_id;
+-		wake_up(&copp->wait);
+-		kref_put(&copp->refcount, q6adm_free_copp);
++		wake_up(&adm->txn.queue);
+ 	}
+ 	break;
+ 	default:
+@@ -294,7 +282,6 @@ static struct q6copp *q6adm_alloc_copp(struct q6adm *adm, int port_idx)
+ 	c->afe_port = port_idx;
+ 	c->adm = adm;
+ 
+-	init_waitqueue_head(&c->wait);
+ 
+ 	return c;
+ }
+@@ -315,8 +302,10 @@ static struct q6copp *q6adm_find_matching_copp(struct q6adm *adm,
+ 		if ((port_id == c->afe_port) && (topology == c->topology) &&
+ 		    (mode == c->mode) && (rate == c->rate) &&
+ 		    (bit_width == c->bit_width) && (app_type == c->app_type)) {
+-			ret = c;
+-			kref_get(&c->refcount);
++			if (kref_get_unless_zero(&c->refcount)) {
++				ret = c;
++				break;
++			}
+ 		}
+ 	}
+ 	spin_unlock_irqrestore(&adm->copps_list_lock, flags);
+@@ -350,7 +339,7 @@ static int q6adm_device_open(struct q6adm *adm, struct q6copp *copp,
+ 	open->flags = ADM_LEGACY_DEVICE_SESSION;
+ 	open->mode_of_operation = path;
+ 	open->endpoint_id_1 = afe_port;
+-	open->endpoint_id_2 = ADM_CMD_COPP_OPEN_END_POINT_ID_2_IGNORE;
++	open->endpoint_id_2 = 0xFFFF;
+ 	open->topology_id = topology;
+ 	open->dev_num_channel = channel_mode & 0x00FF;
+ 	open->bit_width = bit_width;
+@@ -408,9 +397,6 @@ struct q6copp *q6adm_open(struct device *dev, int port_id, int path, int rate,
+ 		return ERR_CAST(copp);
+ 	}
+ 
+-	list_add_tail(&copp->node, &adm->copps_list);
+-	spin_unlock_irqrestore(&adm->copps_list_lock, flags);
+-
+ 	kref_init(&copp->refcount);
+ 	copp->topology = topology;
+ 	copp->mode = perf_mode;
+@@ -418,6 +404,8 @@ struct q6copp *q6adm_open(struct device *dev, int port_id, int path, int rate,
+ 	copp->channels = channel_mode;
+ 	copp->bit_width = bit_width;
+ 	copp->app_type = app_type;
++	list_add_tail(&copp->node, &adm->copps_list);
++	spin_unlock_irqrestore(&adm->copps_list_lock, flags);
+ 
+ 	ret = q6adm_device_open(adm, copp, port_id, path, topology,
+ 				channel_mode, bit_width, rate);
+@@ -512,14 +500,19 @@ int q6adm_matrix_map(struct device *dev, int path,
+ 		}
+ 		copp_idx = payload_map.copp_idx[i];
+ 
+-		copp = q6adm_find_copp(adm, port_idx, copp_idx);
+-		if (!copp)
++		guard(spinlock_irqsave)(&adm->copps_list_lock);
++
++		copp = q6adm_find_copp_locked(adm, port_idx, copp_idx);
++		if (!copp || !kref_read(&copp->refcount))
+ 			return -EINVAL;
+ 
+ 		copps_list[i] = copp->id;
+-		kref_put(&copp->refcount, q6adm_free_copp);
+ 	}
+ 
++	ACQUIRE(rwsem_read_try, active)(&adm->txn.active);
++	if (ACQUIRE_ERR(rwsem_read_try, &active) || READ_ONCE(adm->txn.stopping))
++		return -ENODEV;
++
+ 	mutex_lock(&adm->lock);
+ 	adm->result.status = 0;
+ 	adm->result.opcode = 0;
+@@ -530,9 +523,14 @@ int q6adm_matrix_map(struct device *dev, int path,
+ 		       payload_map.session_id, ret);
+ 		goto fail_cmd;
+ 	}
+-	ret = wait_event_timeout(adm->matrix_map_wait,
++	ret = wait_event_timeout(adm->txn.queue,
++				 READ_ONCE(adm->txn.stopping) ||
+ 				 adm->result.opcode == pkt->hdr.opcode,
+ 				 msecs_to_jiffies(TIMEOUT_MS));
++	if (READ_ONCE(adm->txn.stopping)) {
++		ret = -ENODEV;
++		goto fail_cmd;
++	}
+ 	if (!ret) {
+ 		dev_err(dev, "routing for stream %d failed\n",
+ 		       payload_map.session_id);
+@@ -567,6 +565,13 @@ int q6adm_close(struct device *dev, struct q6copp *copp)
+ }
+ EXPORT_SYMBOL_GPL(q6adm_close);
+ 
++static void q6adm_remove(struct apr_device *adev)
++{
++	struct q6adm *adm = dev_get_drvdata(&adev->dev);
++
++	q6wait_stop(&adm->txn);
++}
++
+ static int q6adm_probe(struct apr_device *adev)
+ {
+ 	struct device *dev = &adev->dev;
+@@ -579,9 +584,12 @@ static int q6adm_probe(struct apr_device *adev)
+ 	adm->apr = adev;
+ 	dev_set_drvdata(dev, adm);
+ 	adm->dev = dev;
++	if (!q6core_is_adsp_ready())
++		return -EPROBE_DEFER;
++
+ 	q6core_get_svc_api_info(adev->svc_id, &adm->ainfo);
+ 	mutex_init(&adm->lock);
+-	init_waitqueue_head(&adm->matrix_map_wait);
++	q6wait_init(&adm->txn);
+ 
+ 	INIT_LIST_HEAD(&adm->copps_list);
+ 	spin_lock_init(&adm->copps_list_lock);
+@@ -599,6 +607,7 @@ MODULE_DEVICE_TABLE(of, q6adm_device_id);
+ 
+ static struct apr_driver qcom_q6adm_driver = {
+ 	.probe = q6adm_probe,
++	.remove = q6adm_remove,
+ 	.callback = q6adm_callback,
+ 	.driver = {
+ 		.name = "qcom-q6adm",
+diff --git a/sound/soc/qcom/qdsp6/q6afe-clocks.c b/sound/soc/qcom/qdsp6/q6afe-clocks.c
+index 84b9018c3..40846223b 100644
+--- a/sound/soc/qcom/qdsp6/q6afe-clocks.c
++++ b/sound/soc/qcom/qdsp6/q6afe-clocks.c
+@@ -6,6 +6,7 @@
+ #include <linux/init.h>
+ #include <linux/clk-provider.h>
+ #include <linux/module.h>
++#include <linux/of_platform.h>
+ #include <linux/device.h>
+ #include <linux/platform_device.h>
+ #include "q6dsp-lpass-clocks.h"
+@@ -107,12 +108,54 @@ static const struct of_device_id q6afe_clock_device_id[] = {
+ MODULE_DEVICE_TABLE(of, q6afe_clock_device_id);
+ #endif
+ 
++/* APR recreates the supplier device. Its old device links went away
++ * with it, but the LPASS platform consumers still exist. Reconnect
++ * them before publishing clocks so driver core can reprobe them.
++ */
++static int q6afe_clock_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *np;
++
++	for_each_node_with_property(np, "clocks") {
++		struct of_phandle_iterator it;
++		int err;
++
++		if (!of_device_is_available(np))
++			continue;
++
++		of_for_each_phandle(&it, err, np, "clocks", "#clock-cells", 0) {
++			struct platform_device *consumer;
++			struct device_link *link;
++
++			if (it.node != dev->of_node)
++				continue;
++
++			of_node_put(it.node);
++			consumer = of_find_device_by_node(np);
++			if (!consumer)
++				break;
++
++			link = device_link_add(&consumer->dev, dev,
++					       DL_FLAG_AUTOPROBE_CONSUMER);
++			put_device(&consumer->dev);
++			if (!link) {
++				of_node_put(np);
++				return -EINVAL;
++			}
++			break;
++		}
++	}
++
++	return q6dsp_clock_dev_probe(pdev);
++}
++
+ static struct platform_driver q6afe_clock_platform_driver = {
+ 	.driver = {
+ 		.name = "q6afe-clock",
+ 		.of_match_table = of_match_ptr(q6afe_clock_device_id),
+ 	},
+-	.probe = q6dsp_clock_dev_probe,
++	.probe = q6afe_clock_probe,
+ };
+ module_platform_driver(q6afe_clock_platform_driver);
+ 
+diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
+index 7ff603ae9..92213a928 100644
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -31,7 +31,9 @@ struct q6afe_dai_data {
+ 	struct q6afe_port *port[AFE_PORT_MAX];
+ 	struct q6afe_port_config port_config[AFE_PORT_MAX];
+ 	bool is_port_started[AFE_PORT_MAX];
+-	bool lpass_hw_voted[AFE_PORT_MAX];
++	bool macro_voted[AFE_PORT_MAX];
++	bool dcodec_voted[AFE_PORT_MAX];
++	bool ibit_enabled[AFE_PORT_MAX];
+ 	uint32_t macro_vote_handle[AFE_PORT_MAX];
+ 	uint32_t dcodec_vote_handle[AFE_PORT_MAX];
+ 	struct q6afe_dai_priv_data priv[AFE_PORT_MAX];
+@@ -157,54 +159,50 @@ static int q6afe_i2s_ibit_clk_id(int dai_id)
+ 	}
+ }
+ 
++static void q6afe_dai_unvote_lpass_hw(struct snd_soc_dai *dai,
++				      struct q6afe_dai_data *data)
++{
++	int id = dai->id;
++
++	if (data->dcodec_voted[id] &&
++	    q6afe_unvote_lpass_core_hw(dai->dev, Q6AFE_LPASS_CORE_HW_DCODEC_BLOCK,
++				       data->dcodec_vote_handle[id]) >= 0)
++		data->dcodec_voted[id] = false;
++
++	if (data->macro_voted[id] &&
++	    q6afe_unvote_lpass_core_hw(dai->dev, Q6AFE_LPASS_CORE_HW_MACRO_BLOCK,
++				       data->macro_vote_handle[id]) >= 0)
++		data->macro_voted[id] = false;
++}
++
+ static int q6afe_dai_vote_lpass_hw(struct snd_soc_dai *dai,
+-				   struct q6afe_dai_data *dai_data)
++				   struct q6afe_dai_data *data)
+ {
++	int id = dai->id;
+ 	int ret;
+ 
+-	if (dai_data->lpass_hw_voted[dai->id])
+-		return 0;
++	if (!data->macro_voted[id]) {
++		ret = q6afe_vote_lpass_core_hw(dai->dev, Q6AFE_LPASS_CORE_HW_MACRO_BLOCK,
++					       "MI2S", &data->macro_vote_handle[id]);
++		if (ret)
++			return ret;
++		data->macro_voted[id] = true;
++	}
+ 
+-	ret = q6afe_vote_lpass_core_hw(dai->dev,
+-				       Q6AFE_LPASS_CORE_HW_MACRO_BLOCK,
+-				       "MI2S",
+-				       &dai_data->macro_vote_handle[dai->id]);
+-	if (ret)
+-		return ret;
++	if (data->dcodec_voted[id])
++		return 0;
+ 
+-	ret = q6afe_vote_lpass_core_hw(dai->dev,
+-				       Q6AFE_LPASS_CORE_HW_DCODEC_BLOCK,
+-				       "MI2S",
+-				       &dai_data->dcodec_vote_handle[dai->id]);
++	ret = q6afe_vote_lpass_core_hw(dai->dev, Q6AFE_LPASS_CORE_HW_DCODEC_BLOCK,
++				       "MI2S", &data->dcodec_vote_handle[id]);
+ 	if (ret) {
+-		q6afe_unvote_lpass_core_hw(dai->dev,
+-					   Q6AFE_LPASS_CORE_HW_MACRO_BLOCK,
+-					   dai_data->macro_vote_handle[dai->id]);
+-		dai_data->macro_vote_handle[dai->id] = 0;
++		q6afe_dai_unvote_lpass_hw(dai, data);
+ 		return ret;
+ 	}
+ 
+-	dai_data->lpass_hw_voted[dai->id] = true;
++	data->dcodec_voted[id] = true;
+ 	return 0;
+ }
+ 
+-static void q6afe_dai_unvote_lpass_hw(struct snd_soc_dai *dai,
+-				      struct q6afe_dai_data *dai_data)
+-{
+-	if (!dai_data->lpass_hw_voted[dai->id])
+-		return;
+-
+-	q6afe_unvote_lpass_core_hw(dai->dev,
+-				   Q6AFE_LPASS_CORE_HW_DCODEC_BLOCK,
+-				   dai_data->dcodec_vote_handle[dai->id]);
+-	q6afe_unvote_lpass_core_hw(dai->dev,
+-				   Q6AFE_LPASS_CORE_HW_MACRO_BLOCK,
+-				   dai_data->macro_vote_handle[dai->id]);
+-	dai_data->dcodec_vote_handle[dai->id] = 0;
+-	dai_data->macro_vote_handle[dai->id] = 0;
+-	dai_data->lpass_hw_voted[dai->id] = false;
+-}
+-
+ static int q6i2s_hw_params(struct snd_pcm_substream *substream,
+ 			   struct snd_pcm_hw_params *params,
+ 			   struct snd_soc_dai *dai)
+@@ -255,7 +253,10 @@ static int q6i2s_hw_params(struct snd_pcm_substream *substream,
+ 		if (ret) {
+ 			dev_err(dai->dev, "fail to set IBIT %u Hz (%d)\n",
+ 				fs * ch * bw, ret);
+-			q6afe_dai_unvote_lpass_hw(dai, dai_data);
++			if (!dai_data->ibit_enabled[dai->id])
++				q6afe_dai_unvote_lpass_hw(dai, dai_data);
++		} else {
++			dai_data->ibit_enabled[dai->id] = true;
+ 		}
+ 		return ret;
+ 	}
+@@ -506,15 +507,19 @@ static void q6afe_dai_shutdown(struct snd_pcm_substream *substream,
+ 		dai_data->is_port_started[dai->id] = false;
+ 	}
+ 
+-	if (clk_id && dai_data->lpass_hw_voted[dai->id]) {
+-		q6afe_port_set_sysclk(dai_data->port[dai->id], clk_id,
+-				      Q6AFE_LPASS_CLK_ATTRIBUTE_COUPLE_NO,
+-				      Q6AFE_LPASS_CLK_ROOT_DEFAULT, 0,
+-				      substream->stream);
++	if (clk_id && dai_data->ibit_enabled[dai->id]) {
++		rc = q6afe_port_set_sysclk(dai_data->port[dai->id], clk_id,
++					  Q6AFE_LPASS_CLK_ATTRIBUTE_COUPLE_NO,
++					  Q6AFE_LPASS_CLK_ROOT_DEFAULT, 0,
++					  substream->stream);
++		if (rc < 0)
++			dev_err(dai->dev, "failed to disable IBIT: %d\n", rc);
++		else
++			dai_data->ibit_enabled[dai->id] = false;
+ 	}
+ 
+-	q6afe_dai_unvote_lpass_hw(dai, dai_data);
+-
++	if (!dai_data->is_port_started[dai->id] && !dai_data->ibit_enabled[dai->id])
++		q6afe_dai_unvote_lpass_hw(dai, dai_data);
+ }
+ 
+ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+@@ -530,6 +535,7 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+ 			dev_err(dai->dev, "fail to close AFE port (%d)\n", rc);
+ 			return rc;
+ 		}
++		dai_data->is_port_started[dai->id] = false;
+ 	}
+ 
+ 	switch (dai->id) {
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+index 9e3dcb2df..aa66d531c 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -22,6 +22,7 @@
+ #include <sound/pcm_params.h>
+ #include "q6dsp-errno.h"
+ #include "q6core.h"
++#include "q6wait.h"
+ #include "q6afe.h"
+ 
+ /* AFE CMDs */
+@@ -388,13 +389,14 @@
+ #define AFE_CLK_TOKEN		1024
+ 
+ struct q6afe {
++	struct kref refs;
+ 	struct apr_device *apr;
+ 	struct device *dev;
+ 	struct q6core_svc_api_info ainfo;
+ 	struct mutex lock;
+ 	struct aprv2_ibasic_rsp_result_t result;
+ 	uint32_t vote_result;
+-	wait_queue_head_t wait;
++	struct q6wait txn;
+ 	struct list_head port_list;
+ 	spinlock_t port_list_lock;
+ };
+@@ -648,7 +650,6 @@ struct afe_param_id_slot_mapping_cfg {
+ } __packed;
+ 
+ struct q6afe_port {
+-	wait_queue_head_t wait;
+ 	union afe_port_config port_cfg;
+ 	struct afe_param_id_slot_mapping_cfg *scfg;
+ 	struct aprv2_ibasic_rsp_result_t result;
+@@ -976,6 +977,18 @@ static struct afe_port_map port_maps[AFE_PORT_MAX] = {
+ 				LPI_MI2S_TX_6, 0, 1},
+ };
+ 
++static void q6afe_release(struct kref *ref)
++{
++	kfree(container_of(ref, struct q6afe, refs));
++}
++
++static void q6afe_put(void *data)
++{
++	struct q6afe *afe = data;
++
++	kref_put(&afe->refs, q6afe_release);
++}
++
+ static void q6afe_port_free(struct kref *ref)
+ {
+ 	struct q6afe_port *port;
+@@ -987,6 +1000,8 @@ static void q6afe_port_free(struct kref *ref)
+ 		list_del(&port->node);
+ 	kfree(port->scfg);
+ 	kfree(port);
++	put_device(afe->dev);
++	q6afe_put(afe);
+ }
+ 
+ static struct q6afe_port *q6afe_find_port(struct q6afe *afe, int token)
+@@ -996,9 +1011,8 @@ static struct q6afe_port *q6afe_find_port(struct q6afe *afe, int token)
+ 
+ 	guard(spinlock_irqsave)(&afe->port_list_lock);
+ 	list_for_each_entry(p, &afe->port_list, node)
+-		if (p->token == token) {
++		if (p->token == token && kref_get_unless_zero(&p->refcount)) {
+ 			ret = p;
+-			kref_get(&p->refcount);
+ 			break;
+ 		}
+ 
+@@ -1018,6 +1032,8 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 
+ 	switch (hdr->opcode) {
+ 	case APR_BASIC_RSP_RESULT: {
++		if (data->payload_size < sizeof(*res))
++			return -EINVAL;
+ 		res = data->payload;
+ 		if (res->status) {
+ 			dev_err(afe->dev, "cmd = 0x%x returned error = 0x%x\n",
+@@ -1031,22 +1047,28 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 			port = q6afe_find_port(afe, hdr->token);
+ 			if (port) {
+ 				port->result = *res;
+-				wake_up(&port->wait);
++				wake_up(&afe->txn.queue);
+ 				kref_put(&port->refcount, q6afe_port_free);
+ 			} else if (hdr->token == AFE_CLK_TOKEN) {
+ 				afe->result = *res;
+-				wake_up(&afe->wait);
++				wake_up(&afe->txn.queue);
+ 			}
+ 			break;
+ 		case AFE_CMD_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
+-			afe->result.opcode = AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST;
++			/* Only the dedicated response carries the vote handle. */
++			if (!res->status)
++				break;
+ 			afe->result.status = res->status;
+-			wake_up(&afe->wait);
++			/* Publish the failure before waking the transaction waiter. */
++			smp_store_release(&afe->result.opcode,
++					  AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST);
++			wake_up(&afe->txn.queue);
+ 			break;
+ 		case AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST:
+-			afe->result.opcode = res->opcode;
+ 			afe->result.status = res->status;
+-			wake_up(&afe->wait);
++			/* Publish the status before waking the transaction waiter. */
++			smp_store_release(&afe->result.opcode, res->opcode);
++			wake_up(&afe->txn.queue);
+ 			break;
+ 		default:
+ 			dev_err(afe->dev, "Unknown cmd 0x%x\n",	res->opcode);
+@@ -1055,11 +1077,14 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 	}
+ 		break;
+ 	case AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
++		if (data->payload_size < sizeof(*vote_res))
++			return -EINVAL;
+ 		vote_res = data->payload;
+-		afe->result.opcode = hdr->opcode;
+ 		afe->result.status = 0;
+ 		afe->vote_result = *vote_res;
+-		wake_up(&afe->wait);
++		/* Publish the handle before the completion opcode. */
++		smp_store_release(&afe->result.opcode, hdr->opcode);
++		wake_up(&afe->txn.queue);
+ 		break;
+ 	default:
+ 		break;
+@@ -1085,20 +1110,18 @@ int q6afe_get_port_id(int index)
+ EXPORT_SYMBOL_GPL(q6afe_get_port_id);
+ 
+ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
+-			    struct q6afe_port *port, uint32_t rsp_opcode)
++			    struct q6afe_port *port, uint32_t rsp_opcode,
++			    u32 *vote_handle)
+ {
+-	wait_queue_head_t *wait;
+ 	struct aprv2_ibasic_rsp_result_t *result;
+ 	int ret;
+ 
++	ACQUIRE(rwsem_read_try, active)(&afe->txn.active);
++	if (ACQUIRE_ERR(rwsem_read_try, &active) || READ_ONCE(afe->txn.stopping))
++		return -ENODEV;
++
+ 	mutex_lock(&afe->lock);
+-	if (port) {
+-		wait = &port->wait;
+-		result = &port->result;
+-	} else {
+-		result = &afe->result;
+-		wait = &afe->wait;
+-	}
++	result = port ? &port->result : &afe->result;
+ 
+ 	result->opcode = 0;
+ 	result->status = 0;
+@@ -1106,12 +1129,18 @@ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
+ 	ret = apr_send_pkt(afe->apr, pkt);
+ 	if (ret < 0) {
+ 		dev_err(afe->dev, "packet not transmitted (%d)\n", ret);
+-		ret = -EINVAL;
+ 		goto err;
+ 	}
+ 
+-	ret = wait_event_timeout(*wait, (result->opcode == rsp_opcode),
++	ret = wait_event_timeout(afe->txn.queue,
++				 READ_ONCE(afe->txn.stopping) ||
++				 /* Pairs with the vote callback. */
++				 smp_load_acquire(&result->opcode) == rsp_opcode,
+ 				 msecs_to_jiffies(TIMEOUT_MS));
++	if (READ_ONCE(afe->txn.stopping)) {
++		ret = -ENODEV;
++		goto err;
++	}
+ 	if (!ret) {
+ 		ret = -ETIMEDOUT;
+ 	} else if (result->status > 0) {
+@@ -1119,6 +1148,9 @@ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
+ 			result->status);
+ 		ret = -EINVAL;
+ 	} else {
++		/* A second sender may reuse the result as soon as we unlock. */
++		if (vote_handle)
++			*vote_handle = afe->vote_result;
+ 		ret = 0;
+ 	}
+ 
+@@ -1165,7 +1197,7 @@ static int q6afe_set_param(struct q6afe *afe, struct q6afe_port *port,
+ 	pdata->param_id = param_id;
+ 	pdata->param_size = psize;
+ 
+-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_SVC_CMD_SET_PARAM);
++	ret = afe_apr_send_pkt(afe, pkt, port, AFE_SVC_CMD_SET_PARAM, NULL);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE set params failed %d\n", ret);
+ 
+@@ -1218,7 +1250,7 @@ static int q6afe_port_set_param_v2(struct q6afe_port *port, void *data,
+ 	pdata->param_id = param_id;
+ 	pdata->param_size = psize;
+ 
+-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_SET_PARAM_V2);
++	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_SET_PARAM_V2, NULL);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
+ 		       port_id, ret);
+@@ -1365,7 +1397,7 @@ int q6afe_port_stop(struct q6afe_port *port)
+ 	stop->port_id = port_id;
+ 	stop->reserved = 0;
+ 
+-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_STOP);
++	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_STOP, NULL);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE close failed %d\n", ret);
+ 
+@@ -1768,7 +1800,7 @@ int q6afe_port_start(struct q6afe_port *port)
+ 
+ 	start->port_id = port_id;
+ 
+-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_START);
++	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_START, NULL);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
+ 			port_id, ret);
+@@ -1798,6 +1830,9 @@ struct q6afe_port *q6afe_port_get_from_id(struct device *dev, int id)
+ 		return ERR_PTR(-EINVAL);
+ 	}
+ 
++	if (!afe || READ_ONCE(afe->txn.stopping))
++		return ERR_PTR(-ENODEV);
++
+ 	/* if port is multiple times bind/unbind before callback finishes */
+ 	port = q6afe_find_port(afe, id);
+ 	if (port) {
+@@ -1875,10 +1910,11 @@ struct q6afe_port *q6afe_port_get_from_id(struct device *dev, int id)
+ 	if (!port)
+ 		return ERR_PTR(-ENOMEM);
+ 
+-	init_waitqueue_head(&port->wait);
+ 
+ 	port->token = id;
+ 	port->id = port_id;
++	kref_get(&afe->refs);
++	get_device(afe->dev);
+ 	port->afe = afe;
+ 	port->cfg_type = cfg_type;
+ 	kref_init(&port->refcount);
+@@ -1975,38 +2011,50 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 			sizeof(vote_cfg->client_name));
+ 
+ 	ret = afe_apr_send_pkt(afe, pkt, NULL,
+-			       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST);
++			       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST,
++			       client_handle);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE failed to vote (%d)\n", hw_block_id);
+-	else
+-		*client_handle = afe->vote_result;
+ 
+ 	return ret;
+ }
+ EXPORT_SYMBOL(q6afe_vote_lpass_core_hw);
+ 
++static void q6afe_remove(struct apr_device *adev)
++{
++	struct q6afe *afe = dev_get_drvdata(&adev->dev);
++
++	q6wait_stop(&afe->txn);
++}
++
+ static int q6afe_probe(struct apr_device *adev)
+ {
+ 	struct q6afe *afe;
+ 	struct device *dev = &adev->dev;
++	int ret;
+ 
+-	afe = devm_kzalloc(dev, sizeof(*afe), GFP_KERNEL);
++	afe = kzalloc_obj(*afe);
+ 	if (!afe)
+ 		return -ENOMEM;
+ 
++	kref_init(&afe->refs);
++	ret = devm_add_action_or_reset(dev, q6afe_put, afe);
++	if (ret)
++		return ret;
++
++	if (!q6core_is_adsp_ready())
++		return -EPROBE_DEFER;
++
+ 	q6core_get_svc_api_info(adev->svc_id, &afe->ainfo);
+ 	afe->apr = adev;
+ 	mutex_init(&afe->lock);
+-	init_waitqueue_head(&afe->wait);
++	q6wait_init(&afe->txn);
+ 	afe->dev = dev;
+ 	INIT_LIST_HEAD(&afe->port_list);
+ 	spin_lock_init(&afe->port_list_lock);
+ 
+ 	dev_set_drvdata(dev, afe);
+ 
+-	if (!q6core_is_adsp_ready())
+-		return -EPROBE_DEFER;
+-
+ 	return devm_of_platform_populate(dev);
+ }
+ 
+@@ -2020,6 +2068,7 @@ MODULE_DEVICE_TABLE(of, q6afe_device_id);
+ 
+ static struct apr_driver qcom_q6afe_driver = {
+ 	.probe = q6afe_probe,
++	.remove = q6afe_remove,
+ 	.callback = q6afe_callback,
+ 	.driver = {
+ 		.name = "qcom-q6afe",
+diff --git a/sound/soc/qcom/qdsp6/q6asm-dai.c b/sound/soc/qcom/qdsp6/q6asm-dai.c
+index 77487e7d4..577a6ef42 100644
+--- a/sound/soc/qcom/qdsp6/q6asm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6asm-dai.c
+@@ -220,7 +220,6 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
+ 			     struct snd_pcm_substream *substream)
+ {
+ 	struct snd_pcm_runtime *runtime = substream->runtime;
+-	struct snd_soc_pcm_runtime *soc_prtd = snd_soc_substream_to_rtd(substream);
+ 	struct q6asm_dai_rtd *prtd = runtime->private_data;
+ 	struct q6asm_dai_data *pdata;
+ 	struct device *dev = component->dev;
+@@ -253,11 +252,13 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
+ 			return ret;
+ 		}
+ 
+-		q6routing_stream_close(soc_prtd->dai_link->id,
+-					 substream->stream);
++		q6routing_stream_close(prtd);
+ 		prtd->state = Q6ASM_STREAM_STOPPED;
+ 	}
+ 
++	/* ALSA resets appl_ptr for every prepare, including xrun recovery. */
++	prtd->queue_ptr = 0;
++
+ 	ret = q6asm_map_memory_regions(substream->stream, prtd->audio_client,
+ 				       prtd->phys,
+ 				       (prtd->pcm_size / prtd->periods),
+@@ -285,8 +286,7 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
+ 	}
+ 
+ 	prtd->session_id = q6asm_get_session_id(prtd->audio_client);
+-	ret = q6routing_stream_open(soc_prtd->dai_link->id, LEGACY_PCM_MODE,
+-			      prtd->session_id, substream->stream);
++	ret = q6routing_stream_open(prtd, LEGACY_PCM_MODE, prtd->session_id);
+ 	if (ret) {
+ 		dev_err(dev, "%s: stream reg failed ret:%d\n", __func__, ret);
+ 		goto routing_err;
+@@ -303,19 +303,29 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
+ 							   runtime->rate,
+ 							   runtime->channels,
+ 							   prtd->bits_per_sample);
++	}
++	if (ret < 0) {
++		dev_err(dev, "%s: CMD Format block failed (%d)\n", __func__, ret);
++		goto format_err;
++	}
+ 
++	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
+ 		/* Queue the buffers */
+-		for (i = 0; i < runtime->periods; i++)
+-			q6asm_read(prtd->audio_client, prtd->stream_id);
+-
++		for (i = 0; i < runtime->periods; i++) {
++			ret = q6asm_read(prtd->audio_client, prtd->stream_id);
++			if (ret < 0) {
++				dev_err(dev, "%s: q6asm_read failed (%d)\n", __func__, ret);
++				goto format_err;
++			}
++		}
+ 	}
+-	if (ret < 0)
+-		dev_info(dev, "%s: CMD Format block failed\n", __func__);
+-	else
+-		prtd->state = Q6ASM_STREAM_RUNNING;
+ 
+-	return ret;
++	prtd->state = Q6ASM_STREAM_RUNNING;
+ 
++	return 0;
++
++format_err:
++	q6routing_stream_close(prtd);
+ routing_err:
+ 	q6asm_cmd(prtd->audio_client, prtd->stream_id,  CMD_CLOSE);
+ open_err:
+@@ -473,7 +483,6 @@ static int q6asm_dai_close(struct snd_soc_component *component,
+ 			   struct snd_pcm_substream *substream)
+ {
+ 	struct snd_pcm_runtime *runtime = substream->runtime;
+-	struct snd_soc_pcm_runtime *soc_prtd = snd_soc_substream_to_rtd(substream);
+ 	struct q6asm_dai_rtd *prtd = runtime->private_data;
+ 
+ 	if (prtd->audio_client) {
+@@ -486,8 +495,7 @@ static int q6asm_dai_close(struct snd_soc_component *component,
+ 		q6asm_audio_client_free(prtd->audio_client);
+ 		prtd->audio_client = NULL;
+ 	}
+-	q6routing_stream_close(soc_prtd->dai_link->id,
+-						substream->stream);
++	q6routing_stream_close(prtd);
+ 	kfree(prtd);
+ 	return 0;
+ }
+@@ -500,11 +508,10 @@ static snd_pcm_uframes_t q6asm_dai_pointer(struct snd_soc_component *component,
+ 	struct q6asm_dai_rtd *prtd = runtime->private_data;
+ 	snd_pcm_uframes_t ptr;
+ 
+-	ptr = q6asm_get_hw_pointer(prtd->audio_client, substream->stream) * runtime->period_size;
+-	if (ptr)
+-		return ptr - 1;
++	/* a full lap of period buffers is the start of the ring again */
++	ptr = q6asm_get_hw_pointer(prtd->audio_client, substream->stream) % runtime->periods;
+ 
+-	return 0;
++	return ptr * runtime->period_size;
+ }
+ 
+ static int q6asm_dai_hw_params(struct snd_soc_component *component,
+@@ -661,6 +668,7 @@ static int q6asm_dai_compr_open(struct snd_soc_component *component,
+ 	/* DSP expects stream id from 1 */
+ 	prtd->stream_id = 1;
+ 
++	spin_lock_init(&prtd->lock);
+ 	prtd->cstream = stream;
+ 	prtd->audio_client = q6asm_audio_client_alloc(dev,
+ 					(q6asm_cb)compress_event_handler,
+@@ -686,7 +694,6 @@ static int q6asm_dai_compr_open(struct snd_soc_component *component,
+ 		prtd->phys = prtd->dma_buffer.addr | (pdata->sid << 32);
+ 
+ 	snd_compr_set_runtime_buffer(stream, &prtd->dma_buffer);
+-	spin_lock_init(&prtd->lock);
+ 	runtime->private_data = prtd;
+ 
+ 	return 0;
+@@ -704,7 +711,6 @@ static int q6asm_dai_compr_free(struct snd_soc_component *component,
+ {
+ 	struct snd_compr_runtime *runtime = stream->runtime;
+ 	struct q6asm_dai_rtd *prtd = runtime->private_data;
+-	struct snd_soc_pcm_runtime *rtd = stream->private_data;
+ 
+ 	if (prtd->audio_client) {
+ 		if (prtd->state == Q6ASM_STREAM_RUNNING) {
+@@ -723,7 +729,7 @@ static int q6asm_dai_compr_free(struct snd_soc_component *component,
+ 		q6asm_audio_client_free(prtd->audio_client);
+ 		prtd->audio_client = NULL;
+ 	}
+-	q6routing_stream_close(rtd->dai_link->id, stream->direction);
++	q6routing_stream_close(prtd);
+ 	kfree(prtd);
+ 
+ 	return 0;
+@@ -913,7 +919,6 @@ static int q6asm_dai_compr_set_params(struct snd_soc_component *component,
+ {
+ 	struct snd_compr_runtime *runtime = stream->runtime;
+ 	struct q6asm_dai_rtd *prtd = runtime->private_data;
+-	struct snd_soc_pcm_runtime *rtd = stream->private_data;
+ 	int dir = stream->direction;
+ 	struct q6asm_dai_data *pdata;
+ 	struct device *dev = component->dev;
+@@ -945,8 +950,7 @@ static int q6asm_dai_compr_set_params(struct snd_soc_component *component,
+ 	}
+ 
+ 	prtd->session_id = q6asm_get_session_id(prtd->audio_client);
+-	ret = q6routing_stream_open(rtd->dai_link->id, LEGACY_PCM_MODE,
+-			      prtd->session_id, dir);
++	ret = q6routing_stream_open(prtd, LEGACY_PCM_MODE, prtd->session_id);
+ 	if (ret) {
+ 		dev_err(dev, "Stream reg failed ret:%d\n", ret);
+ 		goto routing_err;
+@@ -975,7 +979,7 @@ static int q6asm_dai_compr_set_params(struct snd_soc_component *component,
+ 	return 0;
+ 
+ q6_err:
+-	q6routing_stream_close(rtd->dai_link->id, dir);
++	q6routing_stream_close(prtd);
+ routing_err:
+ 	q6asm_cmd(prtd->audio_client, prtd->stream_id, CMD_CLOSE);
+ 
+diff --git a/sound/soc/qcom/qdsp6/q6asm.c b/sound/soc/qcom/qdsp6/q6asm.c
+index afadc4e32..66bb77453 100644
+--- a/sound/soc/qcom/qdsp6/q6asm.c
++++ b/sound/soc/qcom/qdsp6/q6asm.c
+@@ -12,6 +12,7 @@
+ #include <linux/of_platform.h>
+ #include <linux/spinlock.h>
+ #include <linux/kref.h>
++#include <linux/completion.h>
+ #include <linux/of.h>
+ #include <uapi/sound/asound.h>
+ #include <uapi/sound/compress_params.h>
+@@ -20,6 +21,7 @@
+ #include <linux/mm.h>
+ #include "q6asm.h"
+ #include "q6core.h"
++#include "q6wait.h"
+ #include "q6dsp-errno.h"
+ #include "q6dsp-common.h"
+ 
+@@ -254,10 +256,11 @@ struct audio_port_data {
+ };
+ 
+ struct q6asm {
++	struct kref refs;
+ 	struct apr_device *adev;
+ 	struct device *dev;
+ 	struct q6core_svc_api_info ainfo;
+-	wait_queue_head_t mem_wait;
++	struct q6wait txn;
+ 	spinlock_t slock;
+ 	struct audio_client *session[MAX_SESSIONS + 1];
+ };
+@@ -271,9 +274,9 @@ struct audio_client {
+ 	struct mutex cmd_lock;
+ 	spinlock_t lock;
+ 	struct kref refcount;
++	struct completion drained;
+ 	/* idx:1 out port, 0: in port */
+ 	struct audio_port_data port[2];
+-	wait_queue_head_t cmd_wait;
+ 	struct aprv2_ibasic_rsp_result_t result;
+ 	int perf_mode;
+ 	struct q6asm *q6asm;
+@@ -298,6 +301,10 @@ static int q6asm_apr_send_session_pkt(struct q6asm *a, struct audio_client *ac,
+ 	struct apr_hdr *hdr = &pkt->hdr;
+ 	int rc;
+ 
++	ACQUIRE(rwsem_read_try, active)(&ac->q6asm->txn.active);
++	if (ACQUIRE_ERR(rwsem_read_try, &active) || READ_ONCE(ac->q6asm->txn.stopping))
++		return -ENODEV;
++
+ 	mutex_lock(&ac->cmd_lock);
+ 	ac->result.opcode = 0;
+ 	ac->result.status = 0;
+@@ -305,16 +312,15 @@ static int q6asm_apr_send_session_pkt(struct q6asm *a, struct audio_client *ac,
+ 	if (rc < 0)
+ 		goto err;
+ 
+-	if (rsp_opcode)
+-		rc = wait_event_timeout(a->mem_wait,
+-					(ac->result.opcode == hdr->opcode) ||
+-					(ac->result.opcode == rsp_opcode),
+-					5 * HZ);
+-	else
+-		rc = wait_event_timeout(a->mem_wait,
+-					(ac->result.opcode == hdr->opcode),
+-					5 * HZ);
+-
++	rc = wait_event_timeout(a->txn.queue,
++				READ_ONCE(a->txn.stopping) ||
++				ac->result.opcode == hdr->opcode ||
++				(rsp_opcode && ac->result.opcode == rsp_opcode),
++				5 * HZ);
++	if (READ_ONCE(a->txn.stopping)) {
++		rc = -ENODEV;
++		goto err;
++	}
+ 	if (!rc) {
+ 		dev_err(a->dev, "CMD %x timeout\n", hdr->opcode);
+ 		rc = -ETIMEDOUT;
+@@ -329,11 +335,10 @@ static int q6asm_apr_send_session_pkt(struct q6asm *a, struct audio_client *ac,
+ 	return rc;
+ }
+ 
+-static int __q6asm_memory_unmap(struct audio_client *ac,
+-				phys_addr_t buf_add, int dir)
++static int __q6asm_memory_unmap(struct audio_client *ac, int dir)
+ {
+ 	struct avs_cmd_shared_mem_unmap_regions *mem_unmap;
+-	struct q6asm *a = dev_get_drvdata(ac->dev->parent);
++	struct q6asm *a = ac->q6asm;
+ 	struct apr_pkt *pkt;
+ 	int rc, pkt_size;
+ 
+@@ -372,13 +377,15 @@ static int __q6asm_memory_unmap(struct audio_client *ac,
+ static void q6asm_audio_client_free_buf(struct audio_client *ac,
+ 					struct audio_port_data *port)
+ {
+-	unsigned long flags;
++	struct audio_buffer *buf;
+ 
+-	spin_lock_irqsave(&ac->lock, flags);
+-	port->num_periods = 0;
+-	spin_unlock_irqrestore(&ac->lock, flags);
+-	kfree(port->buf);
+-	port->buf = NULL;
++	scoped_guard(spinlock_irqsave, &ac->lock) {
++		buf = port->buf;
++		port->buf = NULL;
++		port->num_periods = 0;
++		port->dsp_buf = 0;
++	}
++	kfree(buf);
+ }
+ 
+ /**
+@@ -395,6 +402,9 @@ int q6asm_unmap_memory_regions(unsigned int dir, struct audio_client *ac)
+ 	int cnt = 0;
+ 	int rc = 0;
+ 
++	if (dir >= ARRAY_SIZE(ac->port))
++		return -EINVAL;
++
+ 	port = &ac->port[dir];
+ 	if (!port->buf) {
+ 		rc = -EINVAL;
+@@ -403,7 +413,7 @@ int q6asm_unmap_memory_regions(unsigned int dir, struct audio_client *ac)
+ 
+ 	cnt = port->num_periods - 1;
+ 	if (cnt >= 0) {
+-		rc = __q6asm_memory_unmap(ac, port->buf[dir].phys, dir);
++		rc = __q6asm_memory_unmap(ac, dir);
+ 		if (rc < 0) {
+ 			dev_err(ac->dev, "%s: Memory_unmap_regions failed %d\n",
+ 				__func__, rc);
+@@ -424,7 +434,7 @@ static int __q6asm_memory_map_regions(struct audio_client *ac, int dir,
+ {
+ 	struct avs_cmd_shared_mem_map_regions *cmd = NULL;
+ 	struct avs_shared_map_region_payload *mregions = NULL;
+-	struct q6asm *a = dev_get_drvdata(ac->dev->parent);
++	struct q6asm *a = ac->q6asm;
+ 	struct audio_port_data *port = NULL;
+ 	struct audio_buffer *ab = NULL;
+ 	struct apr_pkt *pkt;
+@@ -500,6 +510,9 @@ int q6asm_map_memory_regions(unsigned int dir, struct audio_client *ac,
+ 	int cnt;
+ 	int rc;
+ 
++	if (!periods || dir >= ARRAY_SIZE(ac->port))
++		return -EINVAL;
++
+ 	spin_lock_irqsave(&ac->lock, flags);
+ 	if (ac->port[dir].buf) {
+ 		dev_err(ac->dev, "Buffer already allocated\n");
+@@ -515,6 +528,8 @@ int q6asm_map_memory_regions(unsigned int dir, struct audio_client *ac,
+ 
+ 
+ 	ac->port[dir].buf = buf;
++	ac->port[dir].dsp_buf = 0;
++	atomic_set(&ac->port[dir].hw_ptr, 0);
+ 
+ 	buf[0].phys = phys;
+ 	buf[0].size = period_sz;
+@@ -539,30 +554,47 @@ int q6asm_map_memory_regions(unsigned int dir, struct audio_client *ac,
+ }
+ EXPORT_SYMBOL_GPL(q6asm_map_memory_regions);
+ 
+-static void q6asm_audio_client_release(struct kref *ref)
++static void q6asm_release(struct kref *ref)
+ {
+-	struct audio_client *ac;
+-	struct q6asm *a;
+-	unsigned long flags;
++	kfree(container_of(ref, struct q6asm, refs));
++}
+ 
+-	ac = container_of(ref, struct audio_client, refcount);
+-	a = ac->q6asm;
++static void q6asm_put(void *data)
++{
++	struct q6asm *a = data;
+ 
+-	spin_lock_irqsave(&a->slock, flags);
+-	a->session[ac->session] = NULL;
+-	spin_unlock_irqrestore(&a->slock, flags);
++	kref_put(&a->refs, q6asm_release);
++}
+ 
+-	kfree(ac);
++static void q6asm_audio_client_release(struct kref *ref)
++{
++	struct audio_client *ac = container_of(ref, struct audio_client, refcount);
++
++	complete(&ac->drained);
+ }
+ 
+ /**
+- * q6asm_audio_client_free() - Freee allocated audio client
++ * q6asm_audio_client_free() - Detach a stream and wait for active callbacks.
++ * @ac: Client owned by the closing stream.
+  *
+- * @ac: audio client to free
++ * Context: Process context, outside the APR callback.
+  */
+ void q6asm_audio_client_free(struct audio_client *ac)
+ {
++	struct q6asm *a = ac->q6asm;
++
++	scoped_guard(spinlock_irqsave, &a->slock)
++		a->session[ac->session] = NULL;
++
++	/* RX also uses the caller-owned callback data until its last put. */
+ 	kref_put(&ac->refcount, q6asm_audio_client_release);
++	wait_for_completion(&ac->drained);
++	kfree(ac->port[0].buf);
++	kfree(ac->port[1].buf);
++	put_device(ac->dev);
++	put_device(&ac->adev->dev);
++	q6asm_put(a);
++	kfree(ac);
+ }
+ EXPORT_SYMBOL_GPL(q6asm_audio_client_free);
+ 
+@@ -584,7 +616,8 @@ static struct audio_client *q6asm_get_audio_client(struct q6asm *a,
+ 		goto err;
+ 
+ 	ac = a->session[session_id];
+-	kref_get(&ac->refcount);
++	if (!kref_get_unless_zero(&ac->refcount))
++		ac = NULL;
+ err:
+ 	return ac;
+ }
+@@ -648,7 +681,7 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
+ 					"cmd = 0x%x returned error = 0x%x\n",
+ 					result->opcode, result->status);
+ 				ac->result = *result;
+-				wake_up(&ac->cmd_wait);
++				wake_up(&ac->q6asm->txn.queue);
+ 				ret = 0;
+ 				goto done;
+ 			}
+@@ -665,7 +698,7 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
+ 		}
+ 
+ 		ac->result = *result;
+-		wake_up(&ac->cmd_wait);
++		wake_up(&ac->q6asm->txn.queue);
+ 
+ 		if (ac->cb)
+ 			ac->cb(client_event, hdr->token,
+@@ -684,7 +717,7 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
+ 
+ 			port =  &ac->port[SNDRV_PCM_STREAM_PLAYBACK];
+ 
+-			if (!port->buf) {
++			if (!port->buf || token >= port->num_periods) {
+ 				ret = 0;
+ 				goto done;
+ 			}
+@@ -709,7 +742,7 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
+ 
+ 			guard(spinlock_irqsave)(&ac->lock);
+ 			port =  &ac->port[SNDRV_PCM_STREAM_CAPTURE];
+-			if (!port->buf) {
++			if (!port->buf || hdr->token >= port->num_periods) {
+ 				ret = 0;
+ 				goto done;
+ 			}
+@@ -766,8 +799,10 @@ static int q6asm_srvc_callback(struct apr_device *adev,
+ 		return 0;
+ 	}
+ 
+-	a = dev_get_drvdata(ac->dev->parent);
++	a = ac->q6asm;
+ 	dir = (hdr->token & 0x0F);
++	if (dir >= ARRAY_SIZE(ac->port))
++		goto done;
+ 	port = &ac->port[dir];
+ 	result = data->payload;
+ 
+@@ -777,7 +812,7 @@ static int q6asm_srvc_callback(struct apr_device *adev,
+ 		case ASM_CMD_SHARED_MEM_MAP_REGIONS:
+ 		case ASM_CMD_SHARED_MEM_UNMAP_REGIONS:
+ 			ac->result = *result;
+-			wake_up(&a->mem_wait);
++			wake_up(&a->txn.queue);
+ 			break;
+ 		default:
+ 			dev_err(&adev->dev, "command[0x%x] not expecting rsp\n",
+@@ -789,13 +824,13 @@ static int q6asm_srvc_callback(struct apr_device *adev,
+ 		ac->result.status = 0;
+ 		ac->result.opcode = hdr->opcode;
+ 		port->mem_map_handle = result->opcode;
+-		wake_up(&a->mem_wait);
++		wake_up(&a->txn.queue);
+ 		break;
+ 	case ASM_CMD_SHARED_MEM_UNMAP_REGIONS:
+ 		ac->result.opcode = hdr->opcode;
+ 		ac->result.status = 0;
+ 		port->mem_map_handle = 0;
+-		wake_up(&a->mem_wait);
++		wake_up(&a->txn.queue);
+ 		break;
+ 	default:
+ 		dev_dbg(&adev->dev, "command[0x%x]success [0x%x]\n",
+@@ -845,19 +880,16 @@ struct audio_client *q6asm_audio_client_alloc(struct device *dev, q6asm_cb cb,
+ 	struct audio_client *ac;
+ 	unsigned long flags;
+ 
+-	ac = q6asm_get_audio_client(a, session_id + 1);
+-	if (ac) {
+-		dev_err(dev, "Audio Client already active\n");
+-		return ac;
+-	}
++	if (session_id < 0 || session_id >= MAX_SESSIONS)
++		return ERR_PTR(-EINVAL);
++
++	if (!a || READ_ONCE(a->txn.stopping))
++		return ERR_PTR(-ENODEV);
+ 
+ 	ac = kzalloc_obj(*ac);
+ 	if (!ac)
+ 		return ERR_PTR(-ENOMEM);
+ 
+-	spin_lock_irqsave(&a->slock, flags);
+-	a->session[session_id + 1] = ac;
+-	spin_unlock_irqrestore(&a->slock, flags);
+ 	ac->session = session_id + 1;
+ 	ac->cb = cb;
+ 	ac->dev = dev;
+@@ -867,30 +899,60 @@ struct audio_client *q6asm_audio_client_alloc(struct device *dev, q6asm_cb cb,
+ 	ac->perf_mode = perf_mode;
+ 	ac->adev = a->adev;
+ 	kref_init(&ac->refcount);
++	init_completion(&ac->drained);
+ 
+-	init_waitqueue_head(&ac->cmd_wait);
+ 	mutex_init(&ac->cmd_lock);
+ 	spin_lock_init(&ac->lock);
+ 
++	/* RX may acquire a reference as soon as the slot becomes visible. */
++	spin_lock_irqsave(&a->slock, flags);
++	if (a->session[ac->session]) {
++		spin_unlock_irqrestore(&a->slock, flags);
++		kfree(ac);
++		return ERR_PTR(-EBUSY);
++	}
++	kref_get(&a->refs);
++	get_device(ac->dev);
++	get_device(&ac->adev->dev);
++	a->session[ac->session] = ac;
++	spin_unlock_irqrestore(&a->slock, flags);
++
+ 	return ac;
+ }
+ EXPORT_SYMBOL_GPL(q6asm_audio_client_alloc);
+ 
++static int q6asm_send(struct audio_client *ac, struct apr_pkt *pkt)
++{
++	if (READ_ONCE(ac->q6asm->txn.stopping))
++		return -ENODEV;
++
++	return apr_send_pkt(ac->adev, pkt);
++}
++
+ static int q6asm_ac_send_cmd_sync(struct audio_client *ac, struct apr_pkt *pkt)
+ {
+ 	struct apr_hdr *hdr = &pkt->hdr;
+ 	int rc;
+ 
++	ACQUIRE(rwsem_read_try, active)(&ac->q6asm->txn.active);
++	if (ACQUIRE_ERR(rwsem_read_try, &active) || READ_ONCE(ac->q6asm->txn.stopping))
++		return -ENODEV;
++
+ 	mutex_lock(&ac->cmd_lock);
+ 	ac->result.opcode = 0;
+ 	ac->result.status = 0;
+ 
+-	rc = apr_send_pkt(ac->adev, pkt);
++	rc = q6asm_send(ac, pkt);
+ 	if (rc < 0)
+ 		goto err;
+ 
+-	rc = wait_event_timeout(ac->cmd_wait,
+-				(ac->result.opcode == hdr->opcode), 5 * HZ);
++	rc = wait_event_timeout(ac->q6asm->txn.queue,
++				READ_ONCE(ac->q6asm->txn.stopping) ||
++				ac->result.opcode == hdr->opcode, 5 * HZ);
++	if (READ_ONCE(ac->q6asm->txn.stopping)) {
++		rc = -ENODEV;
++		goto err;
++	}
+ 	if (!rc) {
+ 		dev_err(ac->dev, "CMD %x timeout\n", hdr->opcode);
+ 		rc =  -ETIMEDOUT;
+@@ -1024,7 +1086,7 @@ static int __q6asm_run(struct audio_client *ac, uint32_t stream_id,
+ 	if (wait) {
+ 		rc = q6asm_ac_send_cmd_sync(ac, pkt);
+ 	} else {
+-		rc = apr_send_pkt(ac->adev, pkt);
++		rc = q6asm_send(ac, pkt);
+ 		if (rc == pkt_size)
+ 			rc = 0;
+ 	}
+@@ -1313,7 +1375,7 @@ static int q6asm_stream_remove_silence(struct audio_client *ac, uint32_t stream_
+ 
+ 	pkt->hdr.opcode = cmd;
+ 	*samples = num_samples;
+-	rc = apr_send_pkt(ac->adev, pkt);
++	rc = q6asm_send(ac, pkt);
+ 	if (rc == pkt_size)
+ 		rc = 0;
+ 
+@@ -1418,6 +1480,10 @@ int q6asm_read(struct audio_client *ac, uint32_t stream_id)
+ 	spin_lock_irqsave(&ac->lock, flags);
+ 	port = &ac->port[SNDRV_PCM_STREAM_CAPTURE];
+ 	q6asm_add_hdr(ac, &pkt->hdr, pkt_size, false, stream_id);
++	if (!port->buf || port->dsp_buf >= port->num_periods) {
++		spin_unlock_irqrestore(&ac->lock, flags);
++		return -ENODEV;
++	}
+ 	ab = &port->buf[port->dsp_buf];
+ 	pkt->hdr.opcode = ASM_DATA_CMD_READ_V2;
+ 	read->buf_addr_lsw = lower_32_bits(ab->phys);
+@@ -1434,7 +1500,7 @@ int q6asm_read(struct audio_client *ac, uint32_t stream_id)
+ 		port->dsp_buf = 0;
+ 
+ 	spin_unlock_irqrestore(&ac->lock, flags);
+-	rc = apr_send_pkt(ac->adev, pkt);
++	rc = q6asm_send(ac, pkt);
+ 	if (rc == pkt_size)
+ 		rc = 0;
+ 	else
+@@ -1533,6 +1599,10 @@ int q6asm_write_async(struct audio_client *ac, uint32_t stream_id, uint32_t len,
+ 	port = &ac->port[SNDRV_PCM_STREAM_PLAYBACK];
+ 	q6asm_add_hdr(ac, &pkt->hdr, pkt_size, false, stream_id);
+ 
++	if (!port->buf || port->dsp_buf >= port->num_periods) {
++		spin_unlock_irqrestore(&ac->lock, flags);
++		return -ENODEV;
++	}
+ 	ab = &port->buf[port->dsp_buf];
+ 	pkt->hdr.token = port->dsp_buf | (len << ASM_WRITE_TOKEN_LEN_SHIFT);
+ 	pkt->hdr.opcode = ASM_DATA_CMD_WRITE_V2;
+@@ -1553,7 +1623,7 @@ int q6asm_write_async(struct audio_client *ac, uint32_t stream_id, uint32_t len,
+ 		port->dsp_buf = 0;
+ 
+ 	spin_unlock_irqrestore(&ac->lock, flags);
+-	rc = apr_send_pkt(ac->adev, pkt);
++	rc = q6asm_send(ac, pkt);
+ 	if (rc == pkt_size)
+ 		rc = 0;
+ 
+@@ -1606,7 +1676,7 @@ static int __q6asm_cmd(struct audio_client *ac, uint32_t stream_id, int cmd,
+ 	if (wait)
+ 		rc = q6asm_ac_send_cmd_sync(ac, &pkt);
+ 	else
+-		return apr_send_pkt(ac->adev, &pkt);
++		return q6asm_send(ac, &pkt);
+ 
+ 	if (rc < 0)
+ 		return rc;
+@@ -1647,20 +1717,36 @@ int q6asm_cmd_nowait(struct audio_client *ac, uint32_t stream_id, int cmd)
+ }
+ EXPORT_SYMBOL_GPL(q6asm_cmd_nowait);
+ 
++static void q6asm_remove(struct apr_device *adev)
++{
++	struct q6asm *q6asm = dev_get_drvdata(&adev->dev);
++
++	q6wait_stop(&q6asm->txn);
++}
++
+ static int q6asm_probe(struct apr_device *adev)
+ {
+ 	struct device *dev = &adev->dev;
+ 	struct q6asm *q6asm;
++	int ret;
+ 
+-	q6asm = devm_kzalloc(dev, sizeof(*q6asm), GFP_KERNEL);
++	q6asm = kzalloc_obj(*q6asm);
+ 	if (!q6asm)
+ 		return -ENOMEM;
+ 
++	kref_init(&q6asm->refs);
++	ret = devm_add_action_or_reset(dev, q6asm_put, q6asm);
++	if (ret)
++		return ret;
++
++	if (!q6core_is_adsp_ready())
++		return -EPROBE_DEFER;
++
+ 	q6core_get_svc_api_info(adev->svc_id, &q6asm->ainfo);
+ 
+ 	q6asm->dev = dev;
+ 	q6asm->adev = adev;
+-	init_waitqueue_head(&q6asm->mem_wait);
++	q6wait_init(&q6asm->txn);
+ 	spin_lock_init(&q6asm->slock);
+ 	dev_set_drvdata(dev, q6asm);
+ 
+@@ -1677,6 +1763,7 @@ MODULE_DEVICE_TABLE(of, q6asm_device_id);
+ 
+ static struct apr_driver qcom_q6asm_driver = {
+ 	.probe = q6asm_probe,
++	.remove = q6asm_remove,
+ 	.callback = q6asm_srvc_callback,
+ 	.driver = {
+ 		.name = "qcom-q6asm",
+diff --git a/sound/soc/qcom/qdsp6/q6core.c b/sound/soc/qcom/qdsp6/q6core.c
+index 48825756a..a19bb4226 100644
+--- a/sound/soc/qcom/qdsp6/q6core.c
++++ b/sound/soc/qcom/qdsp6/q6core.c
+@@ -3,12 +3,13 @@
+ // Copyright (c) 2018, Linaro Limited
+ 
+ #include <linux/slab.h>
+-#include <linux/wait.h>
++#include <linux/completion.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/sched.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
++#include <linux/delay.h>
+ #include <linux/jiffies.h>
+ #include <linux/soc/qcom/apr.h>
+ #include "q6core.h"
+@@ -52,10 +53,11 @@ struct avcs_cmdrsp_get_fwk_version {
+ 
+ struct q6core {
+ 	struct apr_device *adev;
+-	wait_queue_head_t wait;
++	struct completion fwk_done;
++	struct completion version_done;
++	struct completion state_done;
+ 	uint32_t avcs_state;
+-	struct mutex lock;
+-	bool resp_received;
++	bool stopping;
+ 	uint32_t num_services;
+ 	struct avcs_cmdrsp_get_fwk_version *fwk_version;
+ 	struct avcs_cmdrsp_get_version *svc_version;
+@@ -65,6 +67,8 @@ struct q6core {
+ 	bool is_version_requested;
+ };
+ 
++/* Protect publication and queries with a lock that outlives each binding. */
++static DEFINE_MUTEX(core_lock);
+ static struct q6core *g_core;
+ 
+ static int q6core_callback(struct apr_device *adev, const struct apr_resp_pkt *data)
+@@ -81,17 +85,17 @@ static int q6core_callback(struct apr_device *adev, const struct apr_resp_pkt *d
+ 		case AVCS_GET_VERSIONS:
+ 			if (result->status == ADSP_EUNSUPPORTED)
+ 				core->get_version_supported = false;
+-			core->resp_received = true;
++			complete(&core->version_done);
+ 			break;
+ 		case AVCS_CMD_GET_FWK_VERSION:
+ 			if (result->status == ADSP_EUNSUPPORTED)
+ 				core->fwk_version_supported = false;
+-			core->resp_received = true;
++			complete(&core->fwk_done);
+ 			break;
+ 		case AVCS_CMD_ADSP_EVENT_GET_STATE:
+ 			if (result->status == ADSP_EUNSUPPORTED)
+ 				core->get_state_supported = false;
+-			core->resp_received = true;
++			complete(&core->state_done);
+ 			break;
+ 		}
+ 		break;
+@@ -109,8 +113,7 @@ static int q6core_callback(struct apr_device *adev, const struct apr_resp_pkt *d
+ 			return -ENOMEM;
+ 
+ 		core->fwk_version_supported = true;
+-		core->resp_received = true;
+-
++		complete(&core->fwk_done);
+ 		break;
+ 	}
+ 	case AVCS_GET_VERSIONS_RSP: {
+@@ -126,15 +129,14 @@ static int q6core_callback(struct apr_device *adev, const struct apr_resp_pkt *d
+ 			return -ENOMEM;
+ 
+ 		core->get_version_supported = true;
+-		core->resp_received = true;
+-
++		complete(&core->version_done);
+ 		break;
+ 	}
+ 	case AVCS_CMDRSP_ADSP_EVENT_GET_STATE:
+ 		core->get_state_supported = true;
+ 		core->avcs_state = result->opcode;
+ 
+-		core->resp_received = true;
++		complete(&core->state_done);
+ 		break;
+ 	default:
+ 		dev_err(&adev->dev, "Message id from adsp core svc: 0x%x\n",
+@@ -142,12 +144,20 @@ static int q6core_callback(struct apr_device *adev, const struct apr_resp_pkt *d
+ 		break;
+ 	}
+ 
+-	if (core->resp_received)
+-		wake_up(&core->wait);
+-
+ 	return 0;
+ }
+ 
++static int q6core_wait_response(struct q6core *core, struct completion *done)
++{
++	unsigned long ret;
++
++	ret = wait_for_completion_timeout(done, msecs_to_jiffies(Q6_READY_TIMEOUT_MS));
++	if (READ_ONCE(core->stopping))
++		return -ENODEV;
++
++	return ret ? 0 : -ETIMEDOUT;
++}
++
+ static int q6core_get_fwk_versions(struct q6core *core)
+ {
+ 	struct apr_device *adev = core->adev;
+@@ -159,23 +169,16 @@ static int q6core_get_fwk_versions(struct q6core *core)
+ 	pkt.hdr.pkt_size = APR_HDR_SIZE;
+ 	pkt.hdr.opcode = AVCS_CMD_GET_FWK_VERSION;
+ 
++	reinit_completion(&core->fwk_done);
+ 	rc = apr_send_pkt(adev, &pkt);
+ 	if (rc < 0)
+ 		return rc;
+ 
+-	rc = wait_event_timeout(core->wait, (core->resp_received),
+-				msecs_to_jiffies(Q6_READY_TIMEOUT_MS));
+-	if (rc > 0 && core->resp_received) {
+-		core->resp_received = false;
+-
+-		if (!core->fwk_version_supported)
+-			return -ENOTSUPP;
+-		else
+-			return 0;
+-	}
+-
++	rc = q6core_wait_response(core, &core->fwk_done);
++	if (rc)
++		return rc;
+ 
+-	return rc;
++	return core->fwk_version_supported ? 0 : -EOPNOTSUPP;
+ }
+ 
+ static int q6core_get_svc_versions(struct q6core *core)
+@@ -189,18 +192,12 @@ static int q6core_get_svc_versions(struct q6core *core)
+ 	pkt.hdr.pkt_size = APR_HDR_SIZE;
+ 	pkt.hdr.opcode = AVCS_GET_VERSIONS;
+ 
++	reinit_completion(&core->version_done);
+ 	rc = apr_send_pkt(adev, &pkt);
+ 	if (rc < 0)
+ 		return rc;
+ 
+-	rc = wait_event_timeout(core->wait, (core->resp_received),
+-				msecs_to_jiffies(Q6_READY_TIMEOUT_MS));
+-	if (rc > 0 && core->resp_received) {
+-		core->resp_received = false;
+-		return 0;
+-	}
+-
+-	return rc;
++	return q6core_wait_response(core, &core->version_done);
+ }
+ 
+ static bool __q6core_is_adsp_ready(struct q6core *core)
+@@ -209,7 +206,11 @@ static bool __q6core_is_adsp_ready(struct q6core *core)
+ 	struct apr_pkt pkt;
+ 	int rc;
+ 
+-	core->get_state_supported = false;
++	reinit_completion(&core->state_done);
++	if (READ_ONCE(core->stopping))
++		return false;
++	core->get_state_supported = true;
++	core->avcs_state = 0;
+ 
+ 	pkt.hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+ 				      APR_HDR_LEN(APR_HDR_SIZE), APR_PKT_VER);
+@@ -217,23 +218,16 @@ static bool __q6core_is_adsp_ready(struct q6core *core)
+ 	pkt.hdr.opcode = AVCS_CMD_ADSP_EVENT_GET_STATE;
+ 
+ 	rc = apr_send_pkt(adev, &pkt);
+-	if (rc < 0)
++	if (rc < 0) {
++		usleep_range(5000, 10000);
+ 		return false;
+-
+-	rc = wait_event_timeout(core->wait, (core->resp_received),
+-				msecs_to_jiffies(Q6_READY_TIMEOUT_MS));
+-	if (rc > 0 && core->resp_received) {
+-		core->resp_received = false;
+-
+-		if (core->avcs_state)
+-			return true;
+ 	}
+ 
+-	/* assume that the adsp is up if we not support this command */
+-	if (!core->get_state_supported)
+-		return true;
++	if (q6core_wait_response(core, &core->state_done))
++		return false;
+ 
+-	return false;
++	/* Only an explicit unsupported response permits the legacy fallback. */
++	return !core->get_state_supported || core->avcs_state;
+ }
+ 
+ /**
+@@ -249,14 +243,21 @@ int q6core_get_svc_api_info(int svc_id, struct q6core_svc_api_info *ainfo)
+ 	int i;
+ 	int ret = -ENOTSUPP;
+ 
++	guard(mutex)(&core_lock);
+ 	if (!g_core || !ainfo)
+ 		return 0;
++	if (READ_ONCE(g_core->stopping))
++		return -ENODEV;
+ 
+-	mutex_lock(&g_core->lock);
+ 	if (!g_core->is_version_requested) {
+-		if (q6core_get_fwk_versions(g_core) == -ENOTSUPP)
+-			q6core_get_svc_versions(g_core);
+-		g_core->is_version_requested = true;
++		int vrc = q6core_get_fwk_versions(g_core);
++
++		if (vrc == -EOPNOTSUPP)
++			vrc = q6core_get_svc_versions(g_core);
++		if (READ_ONCE(g_core->stopping))
++			return -ENODEV;
++		if (!vrc || vrc == -EOPNOTSUPP)
++			g_core->is_version_requested = true;
+ 	}
+ 
+ 	if (g_core->fwk_version_supported) {
+@@ -287,7 +288,6 @@ int q6core_get_svc_api_info(int svc_id, struct q6core_svc_api_info *ainfo)
+ 		}
+ 	}
+ 
+-	mutex_unlock(&g_core->lock);
+ 
+ 	return ret;
+ }
+@@ -303,12 +303,12 @@ bool q6core_is_adsp_ready(void)
+ 	unsigned long  timeout;
+ 	bool ret = false;
+ 
++	guard(mutex)(&core_lock);
+ 	if (!g_core)
+ 		return false;
+ 
+-	mutex_lock(&g_core->lock);
+ 	timeout = jiffies + msecs_to_jiffies(ADSP_STATE_READY_TIMEOUT_MS);
+-	for (;;) {
++	while (!READ_ONCE(g_core->stopping)) {
+ 		if (__q6core_is_adsp_ready(g_core)) {
+ 			ret = true;
+ 			break;
+@@ -320,22 +320,29 @@ bool q6core_is_adsp_ready(void)
+ 		}
+ 	}
+ 
+-	mutex_unlock(&g_core->lock);
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(q6core_is_adsp_ready);
+ 
+ static int q6core_probe(struct apr_device *adev)
+ {
+-	g_core = kzalloc_obj(*g_core);
+-	if (!g_core)
++	struct q6core *core;
++
++	core = devm_kzalloc(&adev->dev, sizeof(*core), GFP_KERNEL);
++	if (!core)
+ 		return -ENOMEM;
+ 
+-	dev_set_drvdata(&adev->dev, g_core);
++	core->adev = adev;
++	init_completion(&core->fwk_done);
++	init_completion(&core->version_done);
++	init_completion(&core->state_done);
++	dev_set_drvdata(&adev->dev, core);
++
++	guard(mutex)(&core_lock);
++	if (g_core)
++		return -EBUSY;
++	g_core = core;
+ 
+-	mutex_init(&g_core->lock);
+-	g_core->adev = adev;
+-	init_waitqueue_head(&g_core->wait);
+ 	return 0;
+ }
+ 
+@@ -343,13 +350,16 @@ static void q6core_exit(struct apr_device *adev)
+ {
+ 	struct q6core *core = dev_get_drvdata(&adev->dev);
+ 
+-	if (core->fwk_version_supported)
+-		kfree(core->fwk_version);
+-	if (core->get_version_supported)
+-		kfree(core->svc_version);
++	/* Wake the query holding core_lock before waiting for it to leave. */
++	WRITE_ONCE(core->stopping, true);
++	complete_all(&core->fwk_done);
++	complete_all(&core->version_done);
++	complete_all(&core->state_done);
+ 
++	guard(mutex)(&core_lock);
+ 	g_core = NULL;
+-	kfree(core);
++	kfree(core->fwk_version);
++	kfree(core->svc_version);
+ }
+ 
+ #ifdef CONFIG_OF
+diff --git a/sound/soc/qcom/qdsp6/q6routing.c b/sound/soc/qcom/qdsp6/q6routing.c
+index 854cd1aca..34276819e 100644
+--- a/sound/soc/qcom/qdsp6/q6routing.c
++++ b/sound/soc/qcom/qdsp6/q6routing.c
+@@ -362,7 +362,7 @@ struct session_data {
+ 	int channels;
+ 	int perf_mode;
+ 	int numcopps;
+-	int fedai_id;
++	const void *owner;
+ 	unsigned long copp_map;
+ 	struct q6copp *copps[MAX_COPPS_PER_PORT];
+ };
+@@ -374,43 +374,49 @@ struct msm_routing_data {
+ 	struct mutex lock;
+ };
+ 
++/* Serialize stream operations against component unbind. */
++static DEFINE_MUTEX(routing_lock);
+ static struct msm_routing_data *routing_data;
+ 
+ /**
+  * q6routing_stream_open() - Register a new stream for route setup
+  *
+- * @fedai_id: Frontend dai id.
++ * @owner: Private runtime of the opening stream.
+  * @perf_mode: Performance mode.
+  * @stream_id: ASM stream id to map.
+- * @stream_type: Direction of stream
+  *
+  * Return: Will be an negative on error or a zero on success.
+  */
+-int q6routing_stream_open(int fedai_id, int perf_mode,
+-			   int stream_id, int stream_type)
++int q6routing_stream_open(const void *owner, int perf_mode, int stream_id)
+ {
+-	int j, topology, num_copps = 0;
++	int j, ret, topology, num_copps = 0;
+ 	struct route_payload payload;
+ 	struct q6copp *copp;
+ 	int copp_idx;
++	unsigned long map;
+ 	struct session_data *session, *pdata;
+ 
++	guard(mutex)(&routing_lock);
+ 	if (!routing_data) {
+ 		pr_err("Routing driver not yet ready\n");
+ 		return -EINVAL;
+ 	}
+ 
++	if (!owner || stream_id < 1 || stream_id > MAX_SESSIONS)
++		return -EINVAL;
++
+ 	session = &routing_data->sessions[stream_id - 1];
++	if (session->owner && session->owner != owner)
++		return -EBUSY;
+ 	if (session->port_id < 0) {
+ 		dev_err(routing_data->dev, "Routing not setup for MultiMedia%d Session\n",
+-			session->fedai_id);
++			stream_id);
+ 		return -EINVAL;
+ 	}
+ 
+ 	pdata = &routing_data->port_data[session->port_id];
+ 
+ 	mutex_lock(&routing_data->lock);
+-	session->fedai_id = fedai_id;
+ 
+ 	session->path_type = pdata->path_type;
+ 	session->sample_rate = pdata->sample_rate;
+@@ -426,71 +432,61 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
+ 
+ 	if (IS_ERR_OR_NULL(copp)) {
+ 		mutex_unlock(&routing_data->lock);
+-		return -EINVAL;
++		return copp ? PTR_ERR(copp) : -EINVAL;
+ 	}
+ 
+ 	copp_idx = q6adm_get_copp_id(copp);
+-	set_bit(copp_idx, &session->copp_map);
+-	session->copps[copp_idx] = copp;
+-
+-	for_each_set_bit(j, &session->copp_map, MAX_COPPS_PER_PORT) {
++	map = session->copp_map | BIT(copp_idx);
++	for_each_set_bit(j, &map, MAX_COPPS_PER_PORT) {
+ 		payload.port_id[num_copps] = session->port_id;
+ 		payload.copp_idx[num_copps] = j;
+ 		num_copps++;
+ 	}
+ 
+-	if (num_copps) {
+-		payload.num_copps = num_copps;
+-		payload.session_id = stream_id;
+-		q6adm_matrix_map(routing_data->dev, session->path_type,
+-				 payload, perf_mode);
++	payload.num_copps = num_copps;
++	payload.session_id = stream_id;
++	ret = q6adm_matrix_map(routing_data->dev, session->path_type, payload, perf_mode);
++	if (ret < 0 || test_bit(copp_idx, &session->copp_map)) {
++		q6adm_close(routing_data->dev, copp);
++	} else {
++		session->owner = owner;
++		set_bit(copp_idx, &session->copp_map);
++		session->copps[copp_idx] = copp;
+ 	}
+ 	mutex_unlock(&routing_data->lock);
+ 
+-	return 0;
++	return ret < 0 ? ret : 0;
+ }
+ EXPORT_SYMBOL_GPL(q6routing_stream_open);
+ 
+-static struct session_data *get_session_from_id(struct msm_routing_data *data,
+-						int fedai_id)
++static void release_session(struct msm_routing_data *data, struct session_data *session)
+ {
+-	int i;
+-
+-	for (i = 0; i < MAX_SESSIONS; i++) {
+-		if (fedai_id == data->sessions[i].fedai_id)
+-			return &data->sessions[i];
+-	}
+-
+-	return NULL;
+-}
+-
+-/**
+- * q6routing_stream_close() - Deregister a stream
+- *
+- * @fedai_id: Frontend dai id.
+- * @stream_type: Direction of stream
+- *
+- * Return: Will be an negative on error or a zero on success.
+- */
+-void q6routing_stream_close(int fedai_id, int stream_type)
+-{
+-	struct session_data *session;
+ 	int idx;
+ 
+-	session = get_session_from_id(routing_data, fedai_id);
+-	if (!session)
+-		return;
+-
+ 	for_each_set_bit(idx, &session->copp_map, MAX_COPPS_PER_PORT) {
+ 		if (session->copps[idx]) {
+-			q6adm_close(routing_data->dev, session->copps[idx]);
++			q6adm_close(data->dev, session->copps[idx]);
+ 			session->copps[idx] = NULL;
+ 		}
+ 	}
+ 
+-	session->fedai_id = -1;
++	session->owner = NULL;
+ 	session->copp_map = 0;
+ }
++
++void q6routing_stream_close(const void *owner)
++{
++	int i;
++
++	guard(mutex)(&routing_lock);
++	if (!routing_data || !owner)
++		return;
++
++	guard(mutex)(&routing_data->lock);
++	for (i = 0; i < MAX_SESSIONS; i++)
++		if (routing_data->sessions[i].owner == owner)
++			release_session(routing_data, &routing_data->sessions[i]);
++}
+ EXPORT_SYMBOL_GPL(q6routing_stream_close);
+ 
+ static int msm_routing_get_audio_mixer(struct snd_kcontrol *kcontrol,
+@@ -1160,6 +1156,9 @@ static int routing_hw_params(struct snd_soc_component *component,
+ 	case SNDRV_PCM_FORMAT_S24_3LE:
+ 			session->bits_per_sample = 24;
+ 		break;
++	case SNDRV_PCM_FORMAT_S32_LE:
++			session->bits_per_sample = 32;
++		break;
+ 	default:
+ 		break;
+ 	}
+@@ -1170,16 +1169,37 @@ static int routing_hw_params(struct snd_soc_component *component,
+ 
+ static int msm_routing_probe(struct snd_soc_component *c)
+ {
++	struct msm_routing_data *data = dev_get_drvdata(c->dev);
+ 	int i;
+ 
++	guard(mutex)(&routing_lock);
++	if (routing_data)
++		return -EBUSY;
++
+ 	for (i = 0; i < MAX_SESSIONS; i++) {
+-		routing_data->sessions[i].port_id = -1;
+-		routing_data->sessions[i].fedai_id = -1;
++		data->sessions[i].port_id = -1;
++		data->sessions[i].owner = NULL;
+ 	}
++	routing_data = data;
+ 
+ 	return 0;
+ }
+ 
++static void msm_routing_remove(struct snd_soc_component *c)
++{
++	struct msm_routing_data *data = dev_get_drvdata(c->dev);
++	int i;
++
++	guard(mutex)(&routing_lock);
++	if (routing_data != data)
++		return;
++
++	routing_data = NULL;
++	guard(mutex)(&data->lock);
++	for (i = 0; i < MAX_SESSIONS; i++)
++		release_session(data, &data->sessions[i]);
++}
++
+ static unsigned int q6routing_reg_read(struct snd_soc_component *component,
+ 				       unsigned int reg)
+ {
+@@ -1196,6 +1216,7 @@ static int q6routing_reg_write(struct snd_soc_component *component,
+ 
+ static const struct snd_soc_component_driver msm_soc_routing_component = {
+ 	.probe = msm_routing_probe,
++	.remove = msm_routing_remove,
+ 	.name = DRV_NAME,
+ 	.hw_params = routing_hw_params,
+ 	.dapm_widgets = msm_qdsp6_widgets,
+@@ -1209,24 +1230,18 @@ static const struct snd_soc_component_driver msm_soc_routing_component = {
+ static int q6pcm_routing_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
++	struct msm_routing_data *data;
+ 
+-	routing_data = kzalloc_obj(*routing_data);
+-	if (!routing_data)
++	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
++	if (!data)
+ 		return -ENOMEM;
+ 
+-	routing_data->dev = dev;
+-
+-	mutex_init(&routing_data->lock);
+-	dev_set_drvdata(dev, routing_data);
++	data->dev = dev;
++	mutex_init(&data->lock);
++	dev_set_drvdata(dev, data);
+ 
+ 	return devm_snd_soc_register_component(dev, &msm_soc_routing_component,
+-					  NULL, 0);
+-}
+-
+-static void q6pcm_routing_remove(struct platform_device *pdev)
+-{
+-	kfree(routing_data);
+-	routing_data = NULL;
++					       NULL, 0);
+ }
+ 
+ #ifdef CONFIG_OF
+@@ -1243,7 +1258,6 @@ static struct platform_driver q6pcm_routing_platform_driver = {
+ 		.of_match_table = of_match_ptr(q6pcm_routing_device_id),
+ 	},
+ 	.probe = q6pcm_routing_probe,
+-	.remove = q6pcm_routing_remove,
+ };
+ module_platform_driver(q6pcm_routing_platform_driver);
+ 
+diff --git a/sound/soc/qcom/qdsp6/q6routing.h b/sound/soc/qcom/qdsp6/q6routing.h
+index 35514e651..3055994fa 100644
+--- a/sound/soc/qcom/qdsp6/q6routing.h
++++ b/sound/soc/qcom/qdsp6/q6routing.h
+@@ -2,8 +2,7 @@
+ #ifndef _Q6_PCM_ROUTING_H
+ #define _Q6_PCM_ROUTING_H
+ 
+-int q6routing_stream_open(int fedai_id, int perf_mode,
+-			   int stream_id, int stream_type);
+-void q6routing_stream_close(int fedai_id, int stream_type);
++int q6routing_stream_open(const void *owner, int perf_mode, int stream_id);
++void q6routing_stream_close(const void *owner);
+ 
+ #endif /*_Q6_PCM_ROUTING_H */
+diff --git a/sound/soc/qcom/qdsp6/q6wait.h b/sound/soc/qcom/qdsp6/q6wait.h
+new file mode 100644
+index 000000000..aa4bf79eb
+--- /dev/null
++++ b/sound/soc/qcom/qdsp6/q6wait.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __Q6WAIT_H__
++#define __Q6WAIT_H__
++
++#include <linux/rwsem.h>
++#include <linux/wait.h>
++
++struct q6wait {
++	struct rw_semaphore active;
++	wait_queue_head_t queue;
++	bool stopping;
++};
++
++static inline void q6wait_init(struct q6wait *w)
++{
++	init_rwsem(&w->active);
++	init_waitqueue_head(&w->queue);
++	w->stopping = false;
++}
++
++static inline void q6wait_stop(struct q6wait *w)
++{
++	/* RX has stopped. Cancel before draining readers holding command locks. */
++	WRITE_ONCE(w->stopping, true);
++	wake_up_all(&w->queue);
++	down_write(&w->active);
++	up_write(&w->active);
++}
++
++#endif
+-- 
+2.43.0
+
