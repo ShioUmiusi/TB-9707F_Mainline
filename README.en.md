@@ -13,8 +13,8 @@ Companion userspace platform files and Ubuntu 26.04 rootfs scripts live in [TB-9
 
 | Path | Contents |
 |---|---|
-| `patches/` | 48 patches (`0001`–`0048`) applied in order on Linux `v7.3` |
-| `dts/` | Board device tree (`sm8250-lenovo-tb9707f.dts`, `.dtsi`); see [dts/README.md](dts/README.md) |
+| `patches/` | 59 patches (`0001`–`0059`) applied in order on Linux `v7.3` |
+| `dts/` | Board device tree (`sm8250-lenovo-tb9707f.dts`, `.dtsi`, `s5k4h7.dtsi`); see [dts/README.md](dts/README.md) |
 | `config/y700.config` | Board config fragment merged on top of `arm64 defconfig` |
 | `scripts/build.sh` | Merges config and builds the embedded DTB and kernel image |
 | `scripts/pack-boot.sh` | Packs a flashable Android `boot.img` |
@@ -26,11 +26,11 @@ Features are listed as working only after verification on hardware:
 
 | Subsystem | Status | Notes |
 |---|---|---|
-| Display (1600×2560@120Hz, dual-DSI C-PHY, backlight) | Works | NT36523 panel + KTZ8866 backlight, including 7nm bonded C-PHY sync fixes |
+| Display (1600×2560@120Hz, dual-DSI C-PHY, backlight) | Works | NT36523 panel + KTZ8866 backlight, including 7nm bonded C-PHY sync and dual-DSI command broadcast (`0055`) |
 | Touch & stylus (NT36523 TDDI) | Works | Deferred `.panel_enabled` init via DRM `panel_follower` |
 | GPU (Adreno 650 / Turnip) | Works | — |
 | Video decode (`qcom-iris` V4L2) | Works | H.264 4K60 verified (`qcom-venus` disabled) |
-| Audio (2× CS35L45 speakers, WCD9385 3.5 mm jack, dual-mic) | Works | 44.1 / 48 / 88.2 / 96 kHz 24-bit playback and stereo mic capture |
+| Audio (2× CS35L45 speakers, WCD9385 3.5 mm jack, dual-mic) | Works | CS35L45 Halo DSP protection, 44.1 / 48 / 88.2 / 96 kHz 24-bit playback, full-duplex, jack hotplug, and `s2idle`/ADSP SSR recovery |
 | USB-C / USB 3.0 (device/host, orientation, suspend) | Works | NB7VPQ904M EQ and system sleep PM |
 | USB-C video output (DP Alt Mode / HDMI docks) | Works | 2-lane HBR2 + USB 3.0 concurrent (Pin Assignment D, 1080p@120Hz) |
 | USB-PD passthrough (`PR_SWAP`, `sink + host`) | Works | Verified with 100W PD HDMI dock (12V) and gamepad PD passthrough |
@@ -38,7 +38,7 @@ Features are listed as working only after verification on hardware:
 | Wi-Fi (QCA6391 / `ath11k`), Bluetooth (`hci_qca`) | Works | — |
 | Sensors (SLPI / FastRPC), 7 board thermal zones, fuel gauge, UFS, microSD | Works | — |
 | System suspend (`s2idle`) | Works | RTC and power-key resume with automatic USB / touch / Wi-Fi recovery |
-| Cameras (rear OV13B10 + GT9768, front S5K4H7) | Not supported | Work in progress |
+| Cameras (rear OV13B10 + GT9768, front S5K4H7) | Works | Front/rear preview and 4-way rotation verified (with `rootfs-ubuntu` GNOME Snapshot patch) |
 | Charge pump (SMB1396) | Not supported | Work in progress |
 
 ## Known Issues
@@ -49,18 +49,20 @@ Features are listed as working only after verification on hardware:
 
 ## Patch Series (For Reviewers)
 
-48 patches (`0001`–`0048`) on top of upstream `torvalds/linux v7.3`:
+59 patches (`0001`–`0059`) on top of upstream `torvalds/linux v7.3`:
 
 | Area | Patches |
 |---|---|
-| Boot & SoC DT | `0001`–`0004` (`sm8250` memory unit-addresses, `pm8150l` label, board DTB target, embedded DTB for ABL) |
-| Display (DSI / DPU / NT36523) | `0005`–`0014`, `0028`, `0037`–`0039` (7nm C-PHY lane & slave PHY clock sync, dispcc MDP clock, cmd/video ordering, NT36523 reset/modes, MDSS reset, bonded master INTF timing) |
+| Boot & SoC DT | `0001`–`0004`, `0056` (`sm8250` memory unit-addresses & CPU-DDR active-only interconnect tags, `pm8150l` label, board DTB target, embedded DTB for ABL) |
+| Display (DSI / DPU / NT36523) | `0005`–`0014`, `0028`, `0037`–`0039`, `0055` (7nm C-PHY lane & slave PHY clock sync, dispcc MDP clock, cmd/video ordering, NT36523 reset/modes, MDSS reset, bonded master INTF timing, dual-DSI command broadcast) |
 | Early console | `0015` |
 | Power & charging | `0016`, `0019` (PM8150B charger base, `qcom_smbx` SMB5 support) |
 | Touch & haptics | `0017`, `0031` (NT36523 SPI driver and `.panel_enabled` defer), `0018` (AW8697 haptics) |
 | USB-C / PD / DP Alt Mode | `0020`–`0026`, `0046`–`0048` (NB7VPQ904M remove/EQ/`typec-mux`/sleep PM, `dwc3` `USB_ROLE_NONE`, `qcom-pmic-typec` `set_cc`/`PR_SWAP` and Hard Reset/`SIG_TX`/RX restart) |
-| Audio (QDSP6 / SoundWire / Codecs) | `0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045` (`q6afe`/`q6adm`/`q6asm`/`q6routing`/`q6dsp-lpass-clocks`, RX/TX SoundWire width split, MI2S 32-bit/IBIT & 44.1 kHz LPASS voting, headphone teardown pop fixes) |
+| Audio (QDSP6 / SoundWire / Codecs) | `0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045`, `0049`–`0054` (CS35L45 Halo DSP port & lifecycle/hibernate/flush fixes, `q6*`/APR/LPASS lifecycle & readiness, PDR sync UP INDACK, SoundWire IRQ/recovery/SSR gate, WCD938x symmetric reset/MBHC/CLSH, `soc-core` UAF backport) |
 | Video decode (`qcom-iris`) | `0036` (defer CAPTURE buffers in `iris_vdec_qbuf()` until streaming) |
+| Cameras (CAMCC / I2C sensors & VCM) | `0057`–`0058` (`camcc-sm8250` clocks, front S5K4H7, GT97xx VCM, and rear OV13B10 adaptation) |
+| FastRPC & `s2idle` | `0059` (`fastrpc` PD lifecycle, static PD ownership, and freezable invoke wait) |
 
 See [docs/bringup.md](docs/bringup.md) for root causes behind each group.
 
@@ -104,7 +106,7 @@ fastboot flash boot out/boot.img && fastboot reboot
 
 ## Acknowledgements
 
-- [Cirrus CS35L45 driver](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/sound/soc/codecs/cs35l45.c), [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc), [linux-msm/qbootctl](https://github.com/linux-msm/qbootctl)
+- [CirrusLogic/linux-drivers](https://github.com/CirrusLogic/linux-drivers) (`2edc3abcd`): CS35L45 Halo DSP driver port basis (`0049`)
 - [sm8250-xiaomi-elish-common.dtsi](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi): board parameter reference
 - [armada-os](https://github.com/armada-os/armada): NT36523 touch driver (`0017`) adapted from its TB321FU tree
 - Chaz Bailey `<charles.s.bailey@gmail.com>`: `0020` (`nb7vpq904m` remove fix)
@@ -112,6 +114,7 @@ fastboot flash boot out/boot.img && fastboot reboot
 - Val Packett `<val@packett.cool>`: `0027` (`q6afe` clock vote response type fix, CVE-2026-142824)
 - Neil Armstrong: prior art for `0026` (`nb7vpq904m` `typec-mux` registration)
 - Vladislav / `linux-usb` `qcom-pmic-typec` `[PATCH v2]` (2026-12-12): prior art for `EXIT_SNK_BASED_ON_CC`, Hard Reset frame type, and RX restart in `0047`/`0048`
+- Upstream Linux `ASoC: soc-core` (commit `33a130f6ed8c`): backport in `0054` for duplicate CODEC DAI name UAF
 - `qcom_smbx` SMB5 series (`[PATCH v4 2/2]`): basis for `0019`; Awinic vendor driver: port source for `0018`; upstream `pmi8998` charger driver: basis for `0016`
 
 ## License

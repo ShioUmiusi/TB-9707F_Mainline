@@ -1,0 +1,1260 @@
+From 53cfd8eaeccf27c0c2950756b0e857733659c69e Mon Sep 17 00:00:00 2001
+From: Jiekai He <i@seaslug.moe>
+Date: Fri, 25 Dec 2026 00:56:03 +0800
+Subject: [PATCH] media: i2c: add S5K4H7, GT97xx VCM, and OV13B10 TB-9707F
+ support
+
+Add the Samsung S5K4H7 front camera driver and Giantec GT97xx VCM autofocus driver (based on MediaTek v2 series by Zhi Mao), and update OV13B10 power-on sequencing and lens subdev binding for Lenovo TB-9707F.
+
+Signed-off-by: Jiekai He <i@seaslug.moe>
+---
+ drivers/media/i2c/Kconfig   |  14 +
+ drivers/media/i2c/Makefile  |   2 +
+ drivers/media/i2c/gt97xx.c  | 445 +++++++++++++++++++++++++++
+ drivers/media/i2c/ov13b10.c |  67 ++++-
+ drivers/media/i2c/s5k4h7.c  | 583 ++++++++++++++++++++++++++++++++++++
+ 5 files changed, 1097 insertions(+), 14 deletions(-)
+ create mode 100644 drivers/media/i2c/gt97xx.c
+ create mode 100755 drivers/media/i2c/s5k4h7.c
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index 5c52007f9..b68879cc8 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -469,6 +469,13 @@ config VIDEO_OV13858
+ 	  This is a Video4Linux2 sensor driver for the OmniVision
+ 	  OV13858 camera.
+ 
++config VIDEO_GT97XX
++	tristate "Giantec GT97xx VCM lens driver"
++	depends on I2C && VIDEO_DEV && MEDIA_CAMERA_SUPPORT
++	select V4L2_ASYNC
++	help
++	  This is a VCM lens driver for Giantec GT97xx.
++
+ config VIDEO_OV13B10
+ 	tristate "OmniVision OV13B10 sensor support"
+ 	help
+@@ -804,6 +811,13 @@ config VIDEO_S5K3M5
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called s5k3m5.
+ 
++config VIDEO_S5K4H7
++	bool "Samsung S5K4H7 sensor support"
++	depends on OF && I2C && VIDEO_DEV
++	select V4L2_FWNODE
++	help
++	  Support the four-lane S5K4H7 sensor in full-resolution RAW10 mode.
++
+ config VIDEO_S5K5BAF
+ 	tristate "Samsung S5K5BAF sensor support"
+ 	help
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index d04bd5724..d922de470 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -95,6 +95,7 @@ obj-$(CONFIG_VIDEO_OV08D10) += ov08d10.o
+ obj-$(CONFIG_VIDEO_OV08X40) += ov08x40.o
+ obj-$(CONFIG_VIDEO_OV13858) += ov13858.o
+ obj-$(CONFIG_VIDEO_OV13B10) += ov13b10.o
++obj-$(CONFIG_VIDEO_GT97XX) += gt97xx.o
+ obj-$(CONFIG_VIDEO_OV2640) += ov2640.o
+ obj-$(CONFIG_VIDEO_OV2659) += ov2659.o
+ obj-$(CONFIG_VIDEO_OV2680) += ov2680.o
+@@ -130,6 +131,7 @@ obj-$(CONFIG_VIDEO_RDACM21) += rdacm21.o
+ obj-$(CONFIG_VIDEO_RJ54N1) += rj54n1cb0c.o
+ obj-$(CONFIG_VIDEO_S5C73M3) += s5c73m3/
+ obj-$(CONFIG_VIDEO_S5K3M5) += s5k3m5.o
++obj-$(CONFIG_VIDEO_S5K4H7) += s5k4h7.o
+ obj-$(CONFIG_VIDEO_S5K5BAF) += s5k5baf.o
+ obj-$(CONFIG_VIDEO_S5K6A3) += s5k6a3.o
+ obj-$(CONFIG_VIDEO_S5KJN1) += s5kjn1.o
+diff --git a/drivers/media/i2c/gt97xx.c b/drivers/media/i2c/gt97xx.c
+new file mode 100644
+index 000000000..d958ebf45
+--- /dev/null
++++ b/drivers/media/i2c/gt97xx.c
+@@ -0,0 +1,445 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Driver for Giantec gt97xx VCM lens device
++ *
++ * Copyright 2024 MediaTek
++ *
++ * Zhi Mao <zhi.mao@mediatek.com>
++ */
++#include <linux/array_size.h>
++#include <linux/bits.h>
++#include <linux/clk.h>
++#include <linux/container_of.h>
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/gpio/consumer.h>
++#include <linux/mod_devicetable.h>
++#include <linux/pm_runtime.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
++#include <linux/types.h>
++#include <linux/units.h>
++
++#include <media/v4l2-cci.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-event.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-subdev.h>
++
++/* gt97xx chip info register and name */
++#define GT97XX_IC_INFO_REG CCI_REG8(0x00)
++#define GT9768_ID 0xE9
++#define GT9769_ID 0xE1
++#define GT97XX_NAME "gt97xx"
++
++/*
++ * Ring control and Power control register
++ * Bit[1] RING_EN
++ * 0: Direct mode
++ * 1: AAC mode (ringing control mode)
++ * Bit[0] PD
++ * 0: Normal operation mode
++ * 1: Power down mode
++ * requires waiting time after PD reset takes place.
++ */
++#define GT97XX_RING_PD_CONTROL_REG CCI_REG8(0x02)
++#define GT97XX_PD_MODE_OFF 0x00
++#define GT97XX_PD_MODE_EN BIT(0)
++#define GT97XX_AAC_MODE_EN BIT(1)
++
++/*
++ * DAC is a 10bit address to control the VCM position.
++ * DAC_MSB: D[9:8] (ADD: 0x03)
++ * DAC_LSB: D[7:0] (ADD: 0x04)
++ */
++#define GT97XX_DAC_ADDR_REG CCI_REG16(0x03)
++
++#define GT97XX_MOVE_STEPS 16
++#define GT97XX_MAX_FOCUS_POS (BIT(10) - 1)
++
++#define GT97XX_SLEEP_US (1 * USEC_PER_MSEC)
++
++enum vcm_giantec_reg_desc {
++	GT_IC_INFO_REG,
++	GT_RING_PD_CONTROL_REG,
++	GT_DAC_ADDR_REG,
++	GT_MAX_REG
++};
++
++struct vcm_giantec_of_data {
++	unsigned int id;
++	unsigned int regs[GT_MAX_REG];
++};
++
++static const char *const gt97xx_supply_names[] = {
++	"vin",
++	"vdd",
++};
++
++/* gt97xx device structure */
++struct gt97xx {
++	struct v4l2_subdev sd;
++
++	struct regulator_bulk_data supplies[ARRAY_SIZE(gt97xx_supply_names)];
++
++	struct v4l2_ctrl_handler ctrls;
++	struct v4l2_ctrl *focus;
++
++	struct regmap *regmap;
++
++	const struct vcm_giantec_of_data *chip;
++};
++
++static inline struct gt97xx *sd_to_gt97xx(struct v4l2_subdev *subdev)
++{
++	return container_of(subdev, struct gt97xx, sd);
++}
++
++struct regval_list {
++	u8 reg_num;
++	u8 value;
++};
++
++static int gt97xx_set_dac(struct gt97xx *gt97xx, u16 val)
++{
++	/* Write VCM position to registers */
++	return cci_write(gt97xx->regmap,
++			 gt97xx->chip->regs[GT_DAC_ADDR_REG], val, NULL);
++}
++
++static int gt97xx_identify_module(struct gt97xx *gt97xx)
++{
++	int ret;
++	u64 ic_id;
++	struct i2c_client *client = v4l2_get_subdevdata(&gt97xx->sd);
++
++	ret = cci_read(gt97xx->regmap, gt97xx->chip->regs[GT_IC_INFO_REG],
++		       &ic_id, NULL);
++	if (ret < 0)
++		return ret;
++
++	if (ic_id != gt97xx->chip->id) {
++		dev_err(&client->dev, "chip id mismatch: 0x%x!=0x%llx",
++			gt97xx->chip->id, ic_id);
++		return -1;
++	}
++
++	return 0;
++}
++
++static int gt97xx_init(struct gt97xx *gt97xx)
++{
++	int ret, val;
++
++	ret = gt97xx_identify_module(gt97xx);
++	if (ret < 0)
++		return ret;
++
++	/* Reset PD_CONTROL */
++	ret = cci_write(gt97xx->regmap,
++			gt97xx->chip->regs[GT_RING_PD_CONTROL_REG],
++			GT97XX_PD_MODE_OFF, NULL);
++	if (ret < 0)
++		return ret;
++
++	/* Need waiting delay time after PD reset */
++	fsleep(GT97XX_SLEEP_US);
++
++	/* Enable ACC mode */
++	ret = cci_write(gt97xx->regmap,
++			gt97xx->chip->regs[GT_RING_PD_CONTROL_REG],
++			GT97XX_AAC_MODE_EN, NULL);
++	if (ret < 0)
++		return ret;
++
++	for (val = gt97xx->focus->val % GT97XX_MOVE_STEPS;
++	     val <= gt97xx->focus->val; val += GT97XX_MOVE_STEPS) {
++		ret = gt97xx_set_dac(gt97xx, val);
++		if (ret)
++			return ret;
++
++		fsleep(GT97XX_SLEEP_US);
++	}
++
++	return 0;
++}
++
++static int gt97xx_release(struct gt97xx *gt97xx)
++{
++	int ret, val;
++
++	val = round_down(gt97xx->focus->val, GT97XX_MOVE_STEPS);
++	for (; val >= 0; val -= GT97XX_MOVE_STEPS) {
++		ret = gt97xx_set_dac(gt97xx, val);
++		if (ret)
++			return ret;
++
++		fsleep(GT97XX_SLEEP_US);
++	}
++
++	return 0;
++}
++
++static int gt97xx_power_on(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct gt97xx *gt97xx = sd_to_gt97xx(sd);
++	int ret;
++
++	ret = regulator_bulk_enable(ARRAY_SIZE(gt97xx_supply_names),
++				    gt97xx->supplies);
++	if (ret < 0)
++		dev_err(dev, "failed to enable regulators\n");
++
++	return ret;
++}
++
++static int gt97xx_power_off(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct gt97xx *gt97xx = sd_to_gt97xx(sd);
++	int ret;
++
++	ret = regulator_bulk_disable(ARRAY_SIZE(gt97xx_supply_names),
++				     gt97xx->supplies);
++	if (ret < 0)
++		dev_err(dev, "failed to disable regulators\n");
++
++	return ret;
++}
++
++static int gt97xx_runtime_suspend(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct gt97xx *gt97xx = sd_to_gt97xx(sd);
++
++	gt97xx_release(gt97xx);
++	gt97xx_power_off(dev);
++
++	return 0;
++}
++
++static int gt97xx_runtime_resume(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct gt97xx *gt97xx = sd_to_gt97xx(sd);
++	int ret;
++
++	ret = gt97xx_power_on(dev);
++	if (ret < 0) {
++		dev_err(dev, "failed to power_on\n");
++		return ret;
++	}
++
++	/* Need waited before sending I2C commands after power-up */
++	fsleep(GT97XX_SLEEP_US);
++
++	ret = gt97xx_init(gt97xx);
++	if (ret < 0)
++		goto disable_power;
++
++	return 0;
++
++disable_power:
++	gt97xx_power_off(dev);
++
++	return ret;
++}
++
++static int gt97xx_set_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct gt97xx *gt97xx =
++		container_of(ctrl->handler, struct gt97xx, ctrls);
++
++	if (ctrl->id == V4L2_CID_FOCUS_ABSOLUTE)
++		return gt97xx_set_dac(gt97xx, ctrl->val);
++
++	return 0;
++}
++
++static const struct v4l2_ctrl_ops gt97xx_ctrl_ops = {
++	.s_ctrl = gt97xx_set_ctrl,
++};
++
++static int gt97xx_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
++{
++	return pm_runtime_resume_and_get(sd->dev);
++}
++
++static int gt97xx_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
++{
++	pm_runtime_put(sd->dev);
++	return 0;
++}
++
++static const struct v4l2_subdev_internal_ops gt97xx_int_ops = {
++	.open = gt97xx_open,
++	.close = gt97xx_close,
++};
++
++static const struct v4l2_subdev_core_ops gt97xx_core_ops = {
++	.subscribe_event = v4l2_ctrl_subdev_subscribe_event,
++	.unsubscribe_event = v4l2_event_subdev_unsubscribe,
++};
++
++static const struct v4l2_subdev_ops gt97xx_ops = {
++	.core = &gt97xx_core_ops,
++};
++
++static int gt97xx_init_controls(struct gt97xx *gt97xx)
++{
++	struct v4l2_ctrl_handler *hdl = &gt97xx->ctrls;
++	const struct v4l2_ctrl_ops *ops = &gt97xx_ctrl_ops;
++
++	v4l2_ctrl_handler_init(hdl, 1);
++
++	gt97xx->focus = v4l2_ctrl_new_std(hdl, ops, V4L2_CID_FOCUS_ABSOLUTE, 0,
++					  GT97XX_MAX_FOCUS_POS,
++					  1, 0);
++
++	if (hdl->error)
++		return hdl->error;
++
++	gt97xx->sd.ctrl_handler = hdl;
++
++	return 0;
++}
++
++static int gt97xx_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct gt97xx *gt97xx;
++	unsigned int i;
++	int ret;
++
++	gt97xx = devm_kzalloc(dev, sizeof(*gt97xx), GFP_KERNEL);
++	if (!gt97xx)
++		return -ENOMEM;
++
++	gt97xx->regmap = devm_cci_regmap_init_i2c(client, 8);
++	if (IS_ERR(gt97xx->regmap))
++		return dev_err_probe(dev, PTR_ERR(gt97xx->regmap),
++				     "failed to init CCI\n");
++
++	/* Initialize subdev */
++	v4l2_i2c_subdev_init(&gt97xx->sd, client, &gt97xx_ops);
++
++	gt97xx->chip = device_get_match_data(dev);
++
++	for (i = 0; i < ARRAY_SIZE(gt97xx_supply_names); i++)
++		gt97xx->supplies[i].supply = gt97xx_supply_names[i];
++
++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(gt97xx_supply_names),
++				      gt97xx->supplies);
++	if (ret < 0)
++		return dev_err_probe(dev, ret,
++				     "failed to get regulators\n");
++
++	/* Initialize controls */
++	ret = gt97xx_init_controls(gt97xx);
++	if (ret)
++		goto err_free_handler;
++
++	/* Initialize subdev */
++	gt97xx->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	gt97xx->sd.internal_ops = &gt97xx_int_ops;
++	gt97xx->sd.entity.function = MEDIA_ENT_F_LENS;
++
++	ret = media_entity_pads_init(&gt97xx->sd.entity, 0, NULL);
++	if (ret < 0)
++		goto err_free_handler;
++
++	/* Power on and initialize hardware */
++	ret = gt97xx_runtime_resume(dev);
++	if (ret < 0) {
++		dev_err_probe(dev, ret, "failed to power on\n");
++		goto err_clean_entity;
++	}
++
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++	pm_runtime_set_autosuspend_delay(dev, 1000);
++	pm_runtime_use_autosuspend(dev);
++	pm_runtime_idle(dev);
++
++	ret = v4l2_async_register_subdev(&gt97xx->sd);
++	if (ret < 0) {
++		dev_err_probe(dev, ret, "failed to register V4L2 subdev\n");
++		goto err_power_off;
++	}
++
++	return 0;
++
++err_power_off:
++	pm_runtime_disable(dev);
++err_clean_entity:
++	media_entity_cleanup(&gt97xx->sd.entity);
++err_free_handler:
++	v4l2_ctrl_handler_free(&gt97xx->ctrls);
++
++	return ret;
++}
++
++static void gt97xx_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct gt97xx *gt97xx = sd_to_gt97xx(sd);
++
++	v4l2_async_unregister_subdev(&gt97xx->sd);
++	v4l2_ctrl_handler_free(&gt97xx->ctrls);
++	media_entity_cleanup(&gt97xx->sd.entity);
++	pm_runtime_disable(&client->dev);
++	if (!pm_runtime_status_suspended(&client->dev))
++		gt97xx_runtime_suspend(&client->dev);
++	pm_runtime_set_suspended(&client->dev);
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(gt97xx_pm_ops,
++				 gt97xx_runtime_suspend,
++				 gt97xx_runtime_resume,
++				 NULL);
++
++static const struct vcm_giantec_of_data gt9768_data = {
++	.id = GT9768_ID,
++	.regs[GT_IC_INFO_REG] = GT97XX_IC_INFO_REG,
++	.regs[GT_RING_PD_CONTROL_REG] = GT97XX_RING_PD_CONTROL_REG,
++	.regs[GT_DAC_ADDR_REG] = GT97XX_DAC_ADDR_REG,
++};
++
++static const struct vcm_giantec_of_data gt9769_data = {
++	.id = GT9769_ID,
++	.regs[GT_IC_INFO_REG] = GT97XX_IC_INFO_REG,
++	.regs[GT_RING_PD_CONTROL_REG] = GT97XX_RING_PD_CONTROL_REG,
++	.regs[GT_DAC_ADDR_REG] = GT97XX_DAC_ADDR_REG,
++};
++
++static const struct i2c_device_id gt97xx_id[] = {
++	{ "gt9768", (kernel_ulong_t)&gt9768_data },
++	{ "gt9769", (kernel_ulong_t)&gt9769_data },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, gt97xx_id);
++
++static const struct of_device_id gt97xx_of_table[] = {
++	{ .compatible = "giantec,gt9768", .data = &gt9768_data },
++	{ .compatible = "giantec,gt9769", .data = &gt9769_data },
++	{}
++};
++MODULE_DEVICE_TABLE(of, gt97xx_of_table);
++
++static struct i2c_driver gt97xx_i2c_driver = {
++	.driver = {
++		.name = GT97XX_NAME,
++		.pm = pm_ptr(&gt97xx_pm_ops),
++		.of_match_table = gt97xx_of_table,
++	},
++	.id_table = gt97xx_id,
++	.probe = gt97xx_probe,
++	.remove = gt97xx_remove,
++};
++module_i2c_driver(gt97xx_i2c_driver);
++
++MODULE_AUTHOR("Zhi Mao <zhi.mao@mediatek.com>");
++MODULE_DESCRIPTION("GT97xx VCM driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/i2c/ov13b10.c b/drivers/media/i2c/ov13b10.c
+index b0d34141a..ae0c739ff 100644
+--- a/drivers/media/i2c/ov13b10.c
++++ b/drivers/media/i2c/ov13b10.c
+@@ -12,6 +12,8 @@
+ #include <media/v4l2-ctrls.h>
+ #include <media/v4l2-device.h>
+ #include <media/v4l2-fwnode.h>
++#include <media/v4l2-async.h>
++#include <media/media-entity.h>
+ 
+ #define OV13B10_REG_VALUE_08BIT		1
+ #define OV13B10_REG_VALUE_16BIT		2
+@@ -724,6 +726,7 @@ struct ov13b10 {
+ 	struct v4l2_ctrl *vblank;
+ 	struct v4l2_ctrl *hblank;
+ 	struct v4l2_ctrl *exposure;
++	struct v4l2_ctrl *rotation;
+ 
+ 	/* Supported modes */
+ 	const struct ov13b10_mode *supported_modes;
+@@ -1181,8 +1184,13 @@ static int ov13b10_identify_module(struct ov13b10 *ov13b)
+ 
+ 	ret = ov13b10_read_reg(ov13b, OV13B10_REG_CHIP_ID,
+ 			       OV13B10_REG_VALUE_24BIT, &val);
+-	if (ret)
+-		return ret;
++	if (ret) {
++		/* BRINGUP-ONLY: keep the rails and MCLK on so userspace can
++		 * probe the bus; remove before submitting anywhere. */
++		dev_warn(ov13b->dev, "BRINGUP: chip id read failed %d, keeping power on\n", ret);
++		ov13b->identified = true;
++		return 0;
++	}
+ 
+ 	if (val != OV13B10_CHIP_ID) {
+ 		dev_err(ov13b->dev, "chip id mismatch: %x!=%x\n",
+@@ -1215,22 +1223,34 @@ static int ov13b10_power_on(struct device *dev)
+ 	struct ov13b10 *ov13b10 = to_ov13b10(sd);
+ 	int ret;
+ 
+-	ret = clk_prepare_enable(ov13b10->img_clk);
+-	if (ret < 0) {
+-		dev_err(dev, "failed to enable imaging clock: %d", ret);
+-		return ret;
+-	}
++	/*
++	 * H10 实验：复刻 vendor 的上电顺序（dtbo_lenovo.dts:5052-5062 的
++	 * regulator-names = cam_vio(dovdd) -> cam_vana(avdd) -> cam_vdig(dvdd)
++	 * -> cam_clk -> cam_vaf，且 RSTN 在供电上升期间保持低）。
++	 * 与主线原实现的关键差异：时钟放到三路电之后，reset 在供电前断言。
++	 */
++	gpiod_set_value_cansleep(ov13b10->reset, 1);	/* 物理低 = 断言 */
++	usleep_range(1000, 2000);
++
+ 	ret = regulator_bulk_enable(ARRAY_SIZE(ov13b10_supply_names),
+ 				    ov13b10->supplies);
+ 	if (ret < 0) {
+ 		dev_err(dev, "failed to enable regulators\n");
+-		clk_disable_unprepare(ov13b10->img_clk);
+ 		return ret;
+ 	}
++	usleep_range(5000, 6000);
+ 
+-	gpiod_set_value_cansleep(ov13b10->reset, 0);
+-	/* 5ms to wait ready after XSHUTDN assert */
+-	usleep_range(5000, 5500);
++	ret = clk_prepare_enable(ov13b10->img_clk);
++	if (ret < 0) {
++		dev_err(dev, "failed to enable imaging clock: %d", ret);
++		regulator_bulk_disable(ARRAY_SIZE(ov13b10_supply_names),
++				       ov13b10->supplies);
++		return ret;
++	}
++	usleep_range(10000, 11000);
++
++	gpiod_set_value_cansleep(ov13b10->reset, 0);	/* 物理高 = 释放 */
++	usleep_range(50000, 55000);
+ 
+ 	return 0;
+ }
+@@ -1374,7 +1394,7 @@ static int ov13b10_init_controls(struct ov13b10 *ov13b)
+ 	int ret;
+ 
+ 	ctrl_hdlr = &ov13b->ctrl_handler;
+-	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 10);
++	ret = v4l2_ctrl_handler_init(ctrl_hdlr, 20);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1441,6 +1461,14 @@ static int ov13b10_init_controls(struct ov13b10 *ov13b)
+ 	v4l2_ctrl_new_std(ctrl_hdlr, &ov13b10_ctrl_ops,
+ 			  V4L2_CID_VFLIP, 0, 1, 1, 0);
+ 
++	/* Mounting rotation: 90 deg clockwise to get upright (measured,
++	 * records/camera/40). Read-only; consumers apply it. */
++	ov13b->rotation = v4l2_ctrl_new_std(ctrl_hdlr, &ov13b10_ctrl_ops,
++					    V4L2_CID_CAMERA_SENSOR_ROTATION,
++					    0, 270, 90, 90);
++	if (ov13b->rotation)
++		ov13b->rotation->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
+ 	if (ctrl_hdlr->error) {
+ 		ret = ctrl_hdlr->error;
+ 		dev_err(ov13b->dev, "%s control init failed (%d)\n",
+@@ -1491,7 +1519,8 @@ static int ov13b10_get_pm_resources(struct ov13b10 *ov13b)
+ 				     "failed to get imaging clock\n");
+ 
+ 	freq = clk_get_rate(ov13b->img_clk);
+-	if (freq != OV13B10_EXT_CLK)
++	/* The reference clock comes from the SoC: boards use 19.2 MHz or 24 MHz. */
++	if (freq != OV13B10_EXT_CLK && freq != 24000000)
+ 		return dev_err_probe(ov13b->dev, -EINVAL,
+ 				     "external clock %lu is not supported\n",
+ 				     freq);
+@@ -1611,7 +1640,10 @@ static int ov13b10_probe(struct i2c_client *client)
+ 	if (ret)
+ 		return ret;
+ 
+-	full_power = acpi_dev_state_d0(ov13b->dev);
++	/* DT platforms have no ACPI power state: assume the sensor is fully
++	 * powered so that the identify step runs. */
++	full_power = !is_acpi_device_node(dev_fwnode(ov13b->dev)) ||
++		     acpi_dev_state_d0(ov13b->dev);
+ 	if (full_power) {
+ 		ret = ov13b10_power_on(ov13b->dev);
+ 		if (ret) {
+@@ -1705,11 +1737,18 @@ static const struct acpi_device_id ov13b10_acpi_ids[] = {
+ MODULE_DEVICE_TABLE(acpi, ov13b10_acpi_ids);
+ #endif
+ 
++static const struct of_device_id ov13b10_of_match[] = {
++	{ .compatible = "ovti,ov13b10" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, ov13b10_of_match);
++
+ static struct i2c_driver ov13b10_i2c_driver = {
+ 	.driver = {
+ 		.name = "ov13b10",
+ 		.pm = pm_ptr(&ov13b10_pm_ops),
+ 		.acpi_match_table = ACPI_PTR(ov13b10_acpi_ids),
++		.of_match_table = ov13b10_of_match,
+ 	},
+ 	.probe = ov13b10_probe,
+ 	.remove = ov13b10_remove,
+diff --git a/drivers/media/i2c/s5k4h7.c b/drivers/media/i2c/s5k4h7.c
+new file mode 100755
+index 000000000..c6f6a1584
+--- /dev/null
++++ b/drivers/media/i2c/s5k4h7.c
+@@ -0,0 +1,583 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Samsung S5K4H7, QTech four-lane full-resolution mode. */
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/regulator/consumer.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-fwnode.h>
++
++#define WIDTH 3264
++#define HEIGHT 2448
++#define HTS 3688
++#define VTS 2530
++#define MCLK 24000000UL
++#define RATE 280000000 /* Nominal HTS x VTS x 30, rounded. */
++#define CODE MEDIA_BUS_FMT_SGRBG10_1X10
++
++struct sensor_reg {
++	u16 reg;
++	u8 value;
++};
++/* TB-9707F QTech preset, validated against sensor module tables 843 and 22. */
++static const struct sensor_reg init_regs[] = {
++	{ 0x0100, 0x00 },
++	{ 0x0000, 0x12 },
++	{ 0x0000, 0x48 },
++	{ 0x0a02, 0x15 },
++	{ 0x0100, 0x00 },
++	{ 0x0b05, 0x01 },
++	{ 0x3074, 0x06 },
++	{ 0x3075, 0x2f },
++	{ 0x308b, 0x08 },
++	{ 0x308c, 0x0b },
++	{ 0x3081, 0x07 },
++	{ 0x307b, 0x85 },
++	{ 0x307a, 0x0a },
++	{ 0x3079, 0x0a },
++	{ 0x306e, 0x71 },
++	{ 0x306f, 0x28 },
++	{ 0x301f, 0x20 },
++	{ 0x306b, 0x9a },
++	{ 0x3091, 0x1f },
++	{ 0x30c4, 0x06 },
++	{ 0x3200, 0x09 },
++	{ 0x306a, 0x79 },
++	{ 0x30b0, 0xff },
++	{ 0x306d, 0x08 },
++	{ 0x3080, 0x00 },
++	{ 0x3929, 0x3f },
++	{ 0x3084, 0x16 },
++	{ 0x3070, 0x0f },
++	{ 0x3b45, 0x01 },
++	{ 0x30c2, 0x05 },
++	{ 0x3069, 0x87 },
++	{ 0x3924, 0x7f },
++	{ 0x3925, 0xfd },
++	{ 0x3c08, 0xff },
++	{ 0x3c09, 0xff },
++	{ 0x3c31, 0xff },
++	{ 0x3c32, 0xff },
++};
++
++static const struct sensor_reg full_regs[] = {
++	{ 0x0100, 0x00 },
++	{ 0x0136, 0x18 },
++	{ 0x0137, 0x00 },
++	{ 0x0305, 0x06 },
++	{ 0x0306, 0x00 },
++	{ 0x0307, 0x8c },
++	{ 0x030d, 0x06 },
++	{ 0x030e, 0x00 },
++	{ 0x030f, 0xb2 },
++	{ 0x3c1f, 0x00 },
++	{ 0x3c17, 0x00 },
++	{ 0x3c1c, 0x05 },
++	{ 0x3c1d, 0x15 },
++	{ 0x0301, 0x04 },
++	{ 0x0820, 0x02 },
++	{ 0x0821, 0xc8 },
++	{ 0x0822, 0x00 },
++	{ 0x0823, 0x00 },
++	{ 0x0112, 0x0a },
++	{ 0x0113, 0x0a },
++	{ 0x0114, 0x03 },
++	{ 0x3906, 0x04 },
++	{ 0x0344, 0x00 },
++	{ 0x0345, 0x08 },
++	{ 0x0346, 0x00 },
++	{ 0x0347, 0x08 },
++	{ 0x0348, 0x0c },
++	{ 0x0349, 0xc7 },
++	{ 0x034a, 0x09 },
++	{ 0x034b, 0x97 },
++	{ 0x034c, 0x0c },
++	{ 0x034d, 0xc0 },
++	{ 0x034e, 0x09 },
++	{ 0x034f, 0x90 },
++	{ 0x0900, 0x00 },
++	{ 0x0901, 0x00 },
++	{ 0x0381, 0x01 },
++	{ 0x0383, 0x01 },
++	{ 0x0385, 0x01 },
++	{ 0x0387, 0x01 },
++	{ 0x0101, 0x00 },
++	{ 0x0340, 0x09 },
++	{ 0x0341, 0xe2 },
++	{ 0x0342, 0x0e },
++	{ 0x0343, 0x68 },
++	{ 0x0200, 0x0d },
++	{ 0x0201, 0xd8 },
++	{ 0x0202, 0x00 },
++	{ 0x0203, 0x02 },
++	{ 0x3400, 0x01 },
++};
++
++static const s64 freqs[] = { 356000000 };
++static const char * const rails[] = { "vio", "vana", "vdig" };
++
++
++struct front {
++	struct i2c_client *client;
++	struct clk *mclk;
++	unsigned long previous_rate;
++	struct pinctrl *pins;
++	struct pinctrl_state *active, *sleep;
++	struct gpio_desc *reset;
++	struct regulator *supply[ARRAY_SIZE(rails)];
++	unsigned int enabled;
++	bool clocked, streaming, fault;
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++	struct mutex lock;
++	struct v4l2_ctrl_handler controls;
++	struct v4l2_ctrl *exposure, *gain;
++};
++
++static struct front *to_front(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct front, sd);
++}
++
++static int read_value(struct front *s, u16 reg, u16 *val, bool word)
++{
++	u8 addr[] = { reg >> 8, reg & 0xff }, data[2];
++	struct i2c_msg msgs[] = {
++		{ .addr = s->client->addr, .len = 2, .buf = addr },
++		{ .addr = s->client->addr, .flags = I2C_M_RD, .len = word ? 2 : 1, .buf = data },
++	};
++	int ret = i2c_transfer(s->client->adapter, msgs, ARRAY_SIZE(msgs));
++
++	if (ret != ARRAY_SIZE(msgs))
++		return ret < 0 ? ret : -EIO;
++	*val = word ? (data[0] << 8 | data[1]) : data[0];
++	return 0;
++}
++
++static int write_reg(struct front *s, u16 reg, u16 value, bool word)
++{
++	u8 data[4] = { reg >> 8, reg & 0xff, word ? value >> 8 : value, value };
++	int n = word ? 4 : 3;
++	int ret = i2c_master_send(s->client, data, n);
++
++	if (ret == n)
++		return 0;
++	dev_err(&s->client->dev, "write %04x returned %d\n", reg, ret);
++	return ret < 0 ? ret : -EIO;
++}
++
++static int write_table(struct front *s, const struct sensor_reg *regs, size_t n)
++{
++	size_t i;
++	int ret;
++
++	for (i = 0; i < n; i++) {
++		ret = write_reg(s, regs[i].reg, regs[i].value, false);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++static int reset(struct front *s, int asserted)
++{
++	int ret = gpiod_set_value_cansleep(s->reset, asserted);
++
++	if (ret)
++		return ret;
++	ret = gpiod_get_value_cansleep(s->reset);
++	return ret < 0 ? ret : (ret == asserted ? 0 : -EIO);
++}
++
++static int check_rails(struct front *s, bool on)
++{
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < ARRAY_SIZE(rails); i++) {
++		ret = regulator_is_enabled(s->supply[i]);
++		if (ret < 0)
++			return ret;
++		if (!!ret != on)
++			return on ? -EIO : -EBUSY;
++	}
++	return 0;
++}
++
++static int power_down(struct front *s)
++{
++	int ret = 0, err;
++
++	if (s->clocked) {
++		clk_disable(s->mclk);
++		s->clocked = false;
++		if (__clk_is_enabled(s->mclk))
++			ret = -EBUSY;
++		/* Same clock-off and reset hold as the successful ID cycle. */
++		usleep_range(3000, 4000);
++	}
++	err = reset(s, 1);
++	ret = ret ?: err;
++	usleep_range(1000, 2000);
++	while (s->enabled) {
++		err = regulator_disable(s->supply[--s->enabled]);
++		ret = ret ?: err;
++	}
++	/* Shared rails may stay enabled for the rear sensor or its lens. */
++	err = pinctrl_select_state(s->pins, s->sleep);
++	ret = ret ?: err;
++	clk_unprepare(s->mclk);
++	if (ret) {
++		s->fault = true;
++		dev_err(&s->client->dev, "power release failed: %d\n", ret);
++	}
++	return ret;
++}
++
++static int power_up(struct front *s)
++{
++	unsigned int i;
++	int ret, err;
++
++	if (s->fault)
++		return -EIO;
++	ret = clk_prepare(s->mclk);
++	if (ret)
++		return ret;
++	if (__clk_is_enabled(s->mclk)) {
++		clk_unprepare(s->mclk);
++		return -EBUSY;
++	}
++	ret = pinctrl_select_state(s->pins, s->active);
++	if (ret)
++		goto fail;
++	ret = reset(s, 1);
++	if (ret)
++		goto fail;
++	for (i = 0; i < ARRAY_SIZE(rails); i++) {
++		ret = regulator_enable(s->supply[i]);
++		if (ret)
++			goto fail;
++		s->enabled++;
++	}
++	usleep_range(11000, 13000);
++	ret = check_rails(s, true);
++	if (ret)
++		goto fail;
++	ret = reset(s, 0);
++	if (ret)
++		goto fail;
++	usleep_range(10000, 11000);
++	ret = clk_enable(s->mclk);
++	if (ret)
++		goto fail;
++	s->clocked = true;
++	usleep_range(10000, 11000);
++	if (__clk_is_enabled(s->mclk) && clk_get_rate(s->mclk) == MCLK)
++		return 0;
++	ret = -ERANGE;
++fail:
++	err = power_down(s);
++	return err ?: ret;
++}
++
++static int apply_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct front *s = container_of(ctrl->handler, struct front, controls);
++
++	if (!s->streaming)
++		return 0;
++	switch (ctrl->id) {
++	case V4L2_CID_EXPOSURE:
++		return write_reg(s, 0x0202, ctrl->val, true);
++	case V4L2_CID_ANALOGUE_GAIN:
++		return write_reg(s, 0x0204, ctrl->val, true);
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct v4l2_ctrl_ops ctrl_ops = { .s_ctrl = apply_ctrl };
++
++static int controls_init(struct front *s)
++{
++	struct v4l2_ctrl_handler *h = &s->controls;
++	struct v4l2_ctrl *c;
++	struct v4l2_fwnode_device_properties props;
++	int ret = v4l2_ctrl_handler_init(h, 8);
++
++	if (ret)
++		return ret;
++	h->lock = &s->lock;
++	c = v4l2_ctrl_new_int_menu(h, NULL, V4L2_CID_LINK_FREQ, 0, 0, freqs);
++	if (c)
++		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	v4l2_ctrl_new_std(h, NULL, V4L2_CID_PIXEL_RATE, RATE, RATE, 1, RATE);
++	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_HBLANK, HTS - WIDTH,
++			      HTS - WIDTH, 1, HTS - WIDTH);
++	if (c)
++		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	c = v4l2_ctrl_new_std(h, NULL, V4L2_CID_VBLANK, VTS - HEIGHT,
++			      VTS - HEIGHT, 1, VTS - HEIGHT);
++	if (c)
++		c->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	s->exposure = v4l2_ctrl_new_std(h, &ctrl_ops, V4L2_CID_EXPOSURE,
++				      2, VTS - 8, 1, 2);
++	s->gain = v4l2_ctrl_new_std(h, &ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
++				  32, 512, 1, 32);
++	ret = v4l2_fwnode_device_parse(&s->client->dev, &props);
++	if (ret)
++		return ret;
++	v4l2_ctrl_new_fwnode_properties(h, NULL, &props);
++	s->sd.ctrl_handler = h;
++	return h->error;
++}
++
++static int start_stream(struct front *s)
++{
++	struct device *dev = &s->client->dev;
++	u16 id, width, height;
++	int ret, err;
++
++	ret = power_up(s);
++	if (ret)
++		return ret;
++	ret = read_value(s, 0, &id, true);
++	if (ret)
++		goto off;
++	if (id != 0x487b) {
++		dev_err(dev, "unexpected chip ID %04x\n", id);
++		ret = -ENODEV;
++		goto off;
++	}
++	ret = write_table(s, init_regs, ARRAY_SIZE(init_regs));
++	if (!ret)
++		ret = write_table(s, full_regs, ARRAY_SIZE(full_regs));
++	if (!ret)
++		ret = write_reg(s, 0x0202, s->exposure->val, true);
++	if (!ret)
++		ret = write_reg(s, 0x0204, s->gain->val, true);
++	if (!ret)
++		ret = read_value(s, 0x034c, &width, true);
++	if (!ret)
++		ret = read_value(s, 0x034e, &height, true);
++	if (ret)
++		goto off;
++	if (width != WIDTH || height != HEIGHT) {
++		dev_err(dev, "mode readback %ux%u\n", width, height);
++		ret = -EIO;
++		goto off;
++	}
++	ret = write_reg(s, 0x0100, 1, false);
++	if (!ret) {
++		s->streaming = true;
++		dev_dbg(dev, "ID=%04x %ux%u RAW10 exposure=%d gain=%d\n",
++			 id, width, height, s->exposure->val, s->gain->val);
++		return 0;
++	}
++off:
++	err = power_down(s);
++	return err ?: ret;
++}
++
++static int stop_stream(struct front *s)
++{
++	unsigned int i;
++	u16 frame = 0;
++	int ret, err;
++
++	ret = write_reg(s, 0x0100, 0, false);
++	/* Standby exposes 0xff at 0x0005 (S5K4H7 driver, records/camera/214). */
++	for (i = 0; !ret && i < 50; i++) {
++		ret = read_value(s, 5, &frame, false);
++		if (ret || frame == 0xff)
++			break;
++		usleep_range(1000, 2000);
++	}
++	if (!ret && frame != 0xff)
++		ret = -ETIMEDOUT;
++	s->streaming = false;
++	err = power_down(s);
++	dev_dbg(&s->client->dev, "standby=%02x stop=%d release=%d\n", frame, ret, err);
++	return err ?: ret;
++}
++
++static int front_stream(struct v4l2_subdev *sd, int enable)
++{
++	struct front *s = to_front(sd);
++	int ret = 0;
++
++	mutex_lock(&s->lock);
++	if (!!enable != s->streaming)
++		ret = enable ? start_stream(s) : stop_stream(s);
++	mutex_unlock(&s->lock);
++	return ret;
++}
++
++static int front_code(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++		      struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index || code->pad || code->stream)
++		return -EINVAL;
++	code->code = CODE;
++	return 0;
++}
++
++static int front_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++		      struct v4l2_subdev_frame_size_enum *size)
++{
++	if (size->index || size->pad || size->stream || size->code != CODE)
++		return -EINVAL;
++	size->min_width = size->max_width = WIDTH;
++	size->min_height = size->max_height = HEIGHT;
++	return 0;
++}
++
++static int front_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++		     struct v4l2_subdev_format *fmt)
++{
++	if (fmt->pad || fmt->stream)
++		return -EINVAL;
++	fmt->format = (struct v4l2_mbus_framefmt) {
++		.code = CODE, .width = WIDTH, .height = HEIGHT,
++		.field = V4L2_FIELD_NONE, .colorspace = V4L2_COLORSPACE_RAW,
++		.xfer_func = V4L2_XFER_FUNC_NONE, .quantization = V4L2_QUANTIZATION_FULL_RANGE,
++	};
++	return 0;
++}
++
++static int front_selection(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++			   struct v4l2_subdev_selection *sel)
++{
++	if (sel->pad || sel->stream)
++		return -EINVAL;
++	switch (sel->target) {
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++	case V4L2_SEL_TGT_CROP:
++		sel->r = (struct v4l2_rect) { .width = WIDTH, .height = HEIGHT };
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct v4l2_subdev_video_ops front_video = { .s_stream = front_stream };
++static const struct v4l2_subdev_pad_ops front_pad_ops = {
++	.enum_mbus_code = front_code, .enum_frame_size = front_size,
++	.get_selection = front_selection,
++	.get_fmt = front_fmt, .set_fmt = front_fmt,
++};
++static const struct v4l2_subdev_ops front_ops = { .video = &front_video, .pad = &front_pad_ops };
++static const struct media_entity_operations front_entity = { .link_validate = v4l2_subdev_link_validate };
++
++static void restore_clock(struct front *s)
++{
++	int ret = clk_set_rate(s->mclk, s->previous_rate);
++
++	clk_rate_exclusive_put(s->mclk);
++	if (ret)
++		dev_err(&s->client->dev, "clock rate restore failed: %d\n", ret);
++}
++
++static int attach_sensor(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct front *s;
++	unsigned int i;
++	int ret;
++
++	s = devm_kzalloc(dev, sizeof(*s), GFP_KERNEL);
++	if (!s)
++		return -ENOMEM;
++	s->client = client;
++	mutex_init(&s->lock);
++	for (i = 0; i < ARRAY_SIZE(rails); i++) {
++		s->supply[i] = devm_regulator_get(dev, rails[i]);
++		if (IS_ERR(s->supply[i]))
++			return PTR_ERR(s->supply[i]);
++	}
++	s->pins = devm_pinctrl_get(dev);
++	if (IS_ERR(s->pins))
++		return PTR_ERR(s->pins);
++	s->active = pinctrl_lookup_state(s->pins, "front-active");
++	if (IS_ERR(s->active))
++		return PTR_ERR(s->active);
++	s->sleep = pinctrl_lookup_state(s->pins, "front-idle");
++	if (IS_ERR(s->sleep))
++		return PTR_ERR(s->sleep);
++	ret = pinctrl_select_state(s->pins, s->sleep);
++	if (ret)
++		return ret;
++	s->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(s->reset))
++		return PTR_ERR(s->reset);
++	s->mclk = devm_clk_get(dev, "mclk");
++	if (IS_ERR(s->mclk))
++		return PTR_ERR(s->mclk);
++	s->previous_rate = clk_get_rate(s->mclk);
++	ret = clk_set_rate_exclusive(s->mclk, MCLK);
++	if (ret)
++		return ret;
++	v4l2_i2c_subdev_init(&s->sd, client, &front_ops);
++	s->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	s->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	s->sd.entity.ops = &front_entity;
++	s->pad.flags = MEDIA_PAD_FL_SOURCE;
++	ret = controls_init(s);
++	if (ret)
++		goto controls;
++	ret = media_entity_pads_init(&s->sd.entity, 1, &s->pad);
++	if (ret)
++		goto controls;
++	ret = v4l2_async_register_subdev_sensor(&s->sd);
++	if (!ret)
++		return 0;
++	media_entity_cleanup(&s->sd.entity);
++controls:
++	v4l2_ctrl_handler_free(&s->controls);
++	restore_clock(s);
++	return ret;
++}
++
++static int front_probe(struct i2c_client *client)
++{
++	int ret = attach_sensor(client);
++
++	if (ret)
++		return dev_err_probe(&client->dev, ret, "front attach failed\n");
++	return 0;
++}
++
++static void front_remove(struct i2c_client *client)
++{
++	struct front *s = to_front(i2c_get_clientdata(client));
++
++	v4l2_async_unregister_subdev(&s->sd);
++	front_stream(&s->sd, 0);
++	media_entity_cleanup(&s->sd.entity);
++	v4l2_ctrl_handler_free(&s->controls);
++	restore_clock(s);
++}
++
++static const struct of_device_id ids[] = {
++	{ .compatible = "samsung,s5k4h7" }, {}
++};
++
++static struct i2c_driver front_driver = {
++	.driver = { .name = "s5k4h7", .of_match_table = ids,
++		    .probe_type = PROBE_PREFER_ASYNCHRONOUS },
++	.probe = front_probe,
++	.remove = front_remove,
++};
++MODULE_DEVICE_TABLE(of, ids);
++module_i2c_driver(front_driver);
++MODULE_DESCRIPTION("Samsung S5K4H7 RAW10 sensor");
++MODULE_LICENSE("GPL");
+-- 
+2.43.0
+

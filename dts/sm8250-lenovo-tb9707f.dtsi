@@ -15,6 +15,7 @@
 #include "pm8150b.dtsi"
 #include "pm8150l.dtsi"
 #include "pm8009.dtsi"
+#include <dt-bindings/leds/common.h>
 
 /*
  * Delete following upstream (sm8250.dtsi) reserved
@@ -229,6 +230,38 @@
 		regulator-max-microvolt = <880000>;
 		regulator-always-on;
 		vin-supply = <&vph_pwr>;
+	};
+
+	/*
+	 * Camera rails: three GPIO-switched LDOs, values and enable GPIOs taken
+	 * from the vendor DTBO (fragment@43). Enabled by the ov13b10 driver's
+	 * power_on() in vendor order (records/camera/17), so no always-on here.
+	 */
+	camera_vana_ldo: regulator-camera-vana {
+		compatible = "regulator-fixed";
+		regulator-name = "camera_vana_ldo";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&tlmm 84 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	camera_vdig_ldo: regulator-camera-vdig {
+		compatible = "regulator-fixed";
+		regulator-name = "camera_vdig_ldo";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		gpio = <&tlmm 99 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	camera_vio_ldo: regulator-camera-vio {
+		compatible = "regulator-fixed";
+		regulator-name = "camera_vio_ldo";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&tlmm 78 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
 	};
 
 	/* Real RAM map as ABL reports it on this tablet (see ABL log "Add Base"
@@ -499,7 +532,7 @@
 		vreg_l7c_2p85: ldo7 {
 			regulator-name = "vreg_l7c_2p85";
 			regulator-min-microvolt = <2856000>;
-			regulator-max-microvolt = <3104000>;
+			regulator-max-microvolt = <2856000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -607,13 +640,112 @@
  * line and pm8008 rails. Add a camera only after confirming the sensor on this
  * board.
  */
+/*
+ * CCI1 是 vendor DT 把两颗 camera 挂上去的那条总线（cci-master = <1>）。
+ * 先打开，好让 i2cdetect 扫到 sensor/eeprom 地址；sensor 节点还没加（records/camera/03、04）。
+ */
+/*
+ * camera reset 由驱动接管（vendor fragment@44/45 gpio-reset：rear=92、front=109）。
+ * records/camera/05 的 cam_reset_hog 二分临时件已删除：它把 reset 永久 hog 成高电平，
+ * 与驱动 power_on/power_off 时序冲突。
+ */
+
+
+#include "s5k4h7.dtsi"
+
+&cci0 {
+	status = "okay";
+};
+
 &cci1 {
-	status = "disabled";
+	status = "okay";
+};
+
+/* 后摄 OV13B10：地址 0x36（records/camera/17 实测 chip id 0x560d42）。
+ * 三路电交给驱动按 vendor 顺序上电（records/camera/17 的 power_on 顺序补丁），
+ * 因此下面三个 fixed regulator 不再 regulator-always-on。 */
+&tlmm {
+	cam_mclk3_default: cam-mclk3-default-state {
+		pins = "gpio97";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+&camss {
+	ports {
+		port@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			camss_csiphy1_ep: endpoint {
+				link-frequencies = /bits/ 64 <560000000>;
+				clock-lanes = <7>;
+				data-lanes = <0 1>;
+				bus-type = <4>;	/* MEDIA_BUS_TYPE_CSI2_DPHY */
+				remote-endpoint = <&ov13b10_out>;
+			};
+		};
+	};
+};
+
+&cci1_i2c1 {
+	status = "okay";
+
+	ov13b10: camera@36 {
+		compatible = "ovti,ov13b10";
+		reg = <0x36>;
+		reset-gpios = <&tlmm 92 GPIO_ACTIVE_LOW>;
+		dovdd-supply = <&camera_vio_ldo>;
+		avdd-supply = <&camera_vana_ldo>;
+		dvdd-supply = <&camera_vdig_ldo>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk3_default>;
+		clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		clock-names = "xvclk";
+		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clock-rates = <24000000>;
+		status = "okay";
+		lens-focus = <&lens_gt9768>;
+
+		port {
+			ov13b10_out: endpoint {
+				link-frequencies = /bits/ 64 <560000000>;
+				clock-lanes = <7>;
+				data-lanes = <0 1>;
+				bus-type = <4>;	/* MEDIA_BUS_TYPE_CSI2_DPHY */
+				remote-endpoint = <&camss_csiphy1_ep>;
+			};
+		};
+	};
+
+	/* VCM: Giantec GT9768, 10-bit DAC, I2C addr 0x0c on the same CCI bus.
+	 * Source: upstream series "media: i2c: Add GT97xx VCM driver" v2 (Zhi Mao,
+	 * 2024-04), compatible giantec,gt9768.
+	 */
+	lens_gt9768: lens@c {
+		compatible = "giantec,gt9768";
+		reg = <0x0c>;
+		vin-supply = <&vreg_l7c_2p85>;	/* VAF 2.856 V (motor), owned by the VCM driver */
+		vdd-supply = <&camera_vio_ldo>;	/* 1.8 V I/O, shared with the sensor */
+		status = "okay";
+	};
 };
 
 &cdsp {
 	firmware-name = "qcom/sm8250/cdsp.mbn";
 	status = "okay";
+};
+
+&crypto {
+	/*
+	 * CONFIG_CRYPTO_DEV_QCE is marked BROKEN in v7.3, leaving 1dfa000.crypto
+	 * unbound and blocking mc_virt/aggre2_noc icc_sync_state() (preventing
+	 * DDR/CXSD/AOSD deep sleep).
+	 */
+	status = "disabled";
 };
 
 &gmu {
@@ -850,10 +982,10 @@
 					PDO_FIXED_USB_COMM |
 					PDO_FIXED_DATA_SWAP)
 			     PDO_FIXED(9000, 2000, 0)
-			     PDO_FIXED(12000, 1500, 0)>; /* vendor dtbo:458 has 5V/3A+9V/3A+12V/2.25A but that assumes the SMB1396 pump; no pump here, so conservative: 12V at 1.5A = 18W. PDO entries are cell lists: no commas between them. */
+			     PDO_FIXED(12000, 1500, 0)>; /* vendor dtbo:458 has 5V/3A+9V/3A+12V/2.25A but that assumes the SMB1396 pump; no pump here, so conservative: 12V at 1.5A = 18W. PDO entries are cell lists: no commas between them. See records/power/45 */
 
 		/*
-		 * DisplayPort Alt Mode declaration (matching qrb5165-rb5.dts).
+		 * DP alt mode declaration, copied from qrb5165-rb5.dts:1509-1514.
 		 * Must sit directly under connector (sibling of ports) so TCPM
 		 * registers port0.0 and binds typec_displayport.
 		 */
@@ -1274,8 +1406,8 @@
 	 * aw8697.c only warns when the IRQ is missing).
 	 *
 	 * All aw8697_vib_* values below are the stock TB-9707F parameters,
-	 * read out of the raw FDT of the stock dtbo.img entry 0 -- NOT from the
-	 * xaga reference board.  The two
+	 * read out of the raw FDT of data/images/dtbo.img entry 0 with
+	 * .work/fdtprops.py -- NOT from the xaga reference board.  The two
 	 * boards differ on bst_vol (stock 0x16/0x15/0x16 vs xaga 0x0e) and
 	 * tset (stock 0x12 vs xaga 0x1a); the rest happens to match.
 	 */
@@ -1474,6 +1606,10 @@
 
 &swr2 {
 	status = "okay";
+	/delete-property/ interrupts;
+	interrupts-extended = <&intc GIC_SPI 297 IRQ_TYPE_LEVEL_HIGH>,
+			      <&pdc 109 IRQ_TYPE_LEVEL_HIGH>;
+	interrupt-names = "core", "wakeup";
 
 	wcd_tx: wcd9385-tx@0,3 {
 		compatible = "sdw20217010d00";
@@ -1692,13 +1828,52 @@
 		#sound-dai-cells = <1>;
 		reset-gpios = <&tlmm 131 GPIO_ACTIVE_HIGH>;
 		interrupt-parent = <&tlmm>;
-		interrupts = <68 IRQ_TYPE_EDGE_BOTH>;
+		interrupts = <68 IRQ_TYPE_LEVEL_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&cs35l45_reset_default &cs35l45_irq_default>;
 		vdd-a-supply = <&vreg_s4a_1p8>;
 		vdd-batt-supply = <&vph_pwr>;
 		cirrus,asp-sdout-hiz-ctrl = <3>;
-		cirrus,firmware-uid = "spk1";
+		cirrus,dsp-part-name = "spk1-cs35l45";
+		cirrus,use-tdm-slots;
+		cirrus,fast-switch = "cirrus/spk1_fast_switch_music.txt",
+				     "cirrus/spk1_fast_switch_voicecall.txt",
+				     "cirrus/spk1_fast_switch_ringtone.txt";
+
+		cirrus,bst-bpe-inst-config {
+			bst-bpe-inst-thld = <30 50 70 90 0>;
+			bst-bpe-inst-ilim = <0 4 12 20 60>;
+			bst-bpe-inst-ss-ilim = <0 0 4 8 28>;
+			bst-bpe-inst-atk-rate = <0 6 6 6 0>;
+			bst-bpe-inst-hold-time = <2 2 2 2 0>;
+			bst-bpe-inst-rls-rate = <6 6 6 6 0>;
+		};
+
+		cirrus,bst-bpe-misc-config {
+			bst-bpe-inst-inf-hold-rls = <0>;
+			bst-bpe-il-lim-mode = <1>;
+			bst-bpe-out-opmode-sel = <0>;
+			bst-bpe-inst-l3-byp = <0>;
+			bst-bpe-inst-l2-byp = <0>;
+			bst-bpe-inst-l1-byp = <0>;
+			bst-bpe-filt-sel = <0>;
+		};
+
+		cirrus,bst-bpe-il-lim-config {
+			bst-bpe-il-lim-thld-del1 = <2>;
+			bst-bpe-il-lim-thld-del2 = <6>;
+			bst-bpe-il-lim1-thld = <44>;
+			bst-bpe-il-lim-thld-hyst = <0>;
+			bst-bpe-il-lim1-dly = <12>;
+			bst-bpe-il-lim2-dly = <4>;
+			bst-bpe-il-lim-dly-hyst = <0>;
+			bst-bpe-il-lim1-atk-rate = <0>;
+			bst-bpe-il-lim2-atk-rate = <0>;
+		};
+
+		cirrus,gpio-ctrl1 {
+			gpio-ctrl = <2>; /* MDSYNC */
+		};
 	};
 
 	cs35l45_2: speaker@31 {
@@ -1708,13 +1883,52 @@
 		#sound-dai-cells = <1>;
 		reset-gpios = <&tlmm 131 GPIO_ACTIVE_HIGH>;
 		interrupt-parent = <&tlmm>;
-		interrupts = <68 IRQ_TYPE_EDGE_BOTH>;
+		interrupts = <68 IRQ_TYPE_LEVEL_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&cs35l45_reset_default &cs35l45_irq_default>;
 		vdd-a-supply = <&vreg_s4a_1p8>;
 		vdd-batt-supply = <&vph_pwr>;
 		cirrus,asp-sdout-hiz-ctrl = <3>;
-		cirrus,firmware-uid = "spk2";
+		cirrus,dsp-part-name = "spk2-cs35l45";
+		cirrus,use-tdm-slots;
+		cirrus,fast-switch = "cirrus/spk2_fast_switch_music.txt",
+				     "cirrus/spk2_fast_switch_voicecall.txt",
+				     "cirrus/spk2_fast_switch_ringtone.txt";
+
+		cirrus,bst-bpe-inst-config {
+			bst-bpe-inst-thld = <30 50 70 90 0>;
+			bst-bpe-inst-ilim = <0 4 12 20 60>;
+			bst-bpe-inst-ss-ilim = <0 0 4 8 28>;
+			bst-bpe-inst-atk-rate = <0 6 6 6 0>;
+			bst-bpe-inst-hold-time = <2 2 2 2 0>;
+			bst-bpe-inst-rls-rate = <6 6 6 6 0>;
+		};
+
+		cirrus,bst-bpe-misc-config {
+			bst-bpe-inst-inf-hold-rls = <0>;
+			bst-bpe-il-lim-mode = <1>;
+			bst-bpe-out-opmode-sel = <0>;
+			bst-bpe-inst-l3-byp = <0>;
+			bst-bpe-inst-l2-byp = <0>;
+			bst-bpe-inst-l1-byp = <0>;
+			bst-bpe-filt-sel = <0>;
+		};
+
+		cirrus,bst-bpe-il-lim-config {
+			bst-bpe-il-lim-thld-del1 = <2>;
+			bst-bpe-il-lim-thld-del2 = <6>;
+			bst-bpe-il-lim1-thld = <44>;
+			bst-bpe-il-lim-thld-hyst = <0>;
+			bst-bpe-il-lim1-dly = <12>;
+			bst-bpe-il-lim2-dly = <4>;
+			bst-bpe-il-lim-dly-hyst = <0>;
+			bst-bpe-il-lim1-atk-rate = <0>;
+			bst-bpe-il-lim2-atk-rate = <0>;
+		};
+
+		cirrus,gpio-ctrl1 {
+			gpio-ctrl = <2>; /* MDSYNC */
+		};
 	};
 
 	/*
@@ -1736,7 +1950,7 @@
 		 * eq / flat-gain / output-comp / loss-match）。vendor 的第二组
 		 * flat-gain（0x030300）会把 A/D 置 0，实测反向会退到 480M，故不用。
 		 * 驱动默认值（eq 4/4/4/4、flat-gain 3/1/1/3、loss-match 1/3/3/1）
-		 * 在本机经扩展均时信号余量不足：反向只能训练到 480M。见提交说明。
+		 * 在本机经扩展均时信号余量不足：反向只能训练到 480M。见 records/usb/16。
 		 * 通道顺序 A B C D；字段宽度 eq 3bit、flat-gain/loss-match/output-comp 2bit。
 		 */
 		onnn,eq = /bits/ 8 <4 6 6 4>;
@@ -1761,6 +1975,8 @@
 
 				redriver_phy_con_ss: endpoint {
 					remote-endpoint = <&usb_1_qmpphy_out>;
+					/* normal -> A|B, reverse -> C|D on this board
+					 * (records/usb/35); invert vs driver default. */
 					data-lanes = <0 1 2 3>;
 				};
 			};
@@ -1941,8 +2157,8 @@
 	 * aw8697.c only warns when the IRQ is missing).
 	 *
 	 * All aw8697_vib_* values below are the stock TB-9707F parameters,
-	 * read out of the raw FDT of the stock dtbo.img entry 0 -- NOT from the
-	 * xaga reference board.  The two
+	 * read out of the raw FDT of data/images/dtbo.img entry 0 with
+	 * .work/fdtprops.py -- NOT from the xaga reference board.  The two
 	 * boards differ on bst_vol (stock 0x16/0x15/0x16 vs xaga 0x0e) and
 	 * tset (stock 0x12 vs xaga 0x1a); the rest happens to match.
 	 */
@@ -2095,9 +2311,21 @@
 	no-mmc;
 };
 
-
 /*
- * DisplayPort over USB-C (DP Alt Mode, 2-lane HBR2 + USB 3.0 Pin Assignment D).
+ * DisplayPort over USB-C（DP Alt Mode）。
+ *
+ * 来源：
+ *   - 上游 arch/arm64/boot/dts/qcom/sm8250.dtsi：mdss_dp: displayport-controller@ae90000
+ *     （默认 status = "disabled"），其中 port@1 的 mdss_dp_out: endpoint；
+ *     combo PHY usb_1_qmpphy 的 port@2 的 usb_1_qmpphy_dp_in: endpoint。
+ *   - 参考机型 qrb5165-rb5.dts:675-681 与 :1545-1547，三块写法 1:1 照搬，未自创属性。
+ *
+ * 说明：
+ *   - mdss_dp 的 clocks / phys / power-domains / opp-table 全在上游 sm8250.dtsi 里，
+ *     DP PHY 的 vdda-phy / vdda-pll 供电由本文件已有的 &usb_1_qmpphy 覆盖提供，故此处不重复。
+ *   - &usb_1_qmpphy 的 status 与 &usb_1_qmpphy_out -> redriver_phy_con_ss 已存在于本文件
+ *     （USB3/DP combo 共用），保持不动；这里只补 DP 侧的两个 endpoint 互联。
+ *   - RB5 同为 2 lane（data-lanes = <0 1>），本板 USB-C 只有一对 SS 差分对，沿用。
  */
 &mdss_dp {
 	status = "okay";
@@ -2113,10 +2341,12 @@
 };
 
 /*
- * Board thermistor channels and user-space thermal zones (from vendor DTBO).
- * PM8150:  0x4c=XO_THERM, 0x52=GPIO1, 0x4d=AMUX_THM1, 0x4e=AMUX_THM2
- * PM8150B: 0x4d=AMUX_THM1, 0x4e=AMUX_THM2, 0x4f=AMUX_THM3
- * PM8150L: 0x4d=AMUX_THM1 (camera-therm), 0x4e=AMUX_THM2 (skin-msm), 0x4f=AMUX_THM3 (mmw-pa2)
+ * 7 个板级用户空间热区，从 vendor dtbo fragment@86 原样搬运
+ * （thermal-governor=user_space，单条 active-config0 125 C 占位 trip）。
+ * ADC 通道按 vendor 编号对应 mainline 宏：
+ *   pm8150  0x4c=XO_THERM  0x52=GPIO1  0x4d=AMUX_THM1  0x4e=AMUX_THM2
+ *   pm8150b 0x4d=AMUX_THM1 0x4e=AMUX_THM2 0x4f=AMUX_THM3
+ * 真实策略在 vendor 的 thermal-engine.conf 里，主线不跑它，故此处只做占位。
  */
 &pm8150_adc {
 	channel@4c { reg = <ADC5_XO_THERM_100K_PU>; qcom,pre-scaling = <1 1>; qcom,ratiometric; };
@@ -2169,6 +2399,10 @@
 	channel@4f { reg = <ADC5_AMUX_THM3_100K_PU>; qcom,pre-scaling = <1 1>; qcom,ratiometric; };
 };
 
+/* vendor runtime DT: camera-therm=<pm8150L 0x4d>, skin-msm=<0x4e>, mmw-pa2=<0x4f>.
+ * These were previously (wrongly) attached to pm8150b, which produced false-valid readings.
+ * phandle evidence: records/boot/48-vendor-runtime.dts:5078 (0x6ff = pmic@4 = pm8150L).
+ */
 &pm8150l_adc_tm {
 	status = "okay";
 
@@ -2304,6 +2538,46 @@
 				hysteresis = <1000>;
 				type = "passive";
 			};
+		};
+	};
+};
+
+/* T6 CP pump SMB1395/SMB1396 (same die, techpack). DT placeholder on i2c15
+ * (i2c@884000) — address verified: vendor smb1396@34 sits in i2c@884000 block
+ * (records/boot/48-vendor-runtime.dts:27062<27096).
+ * status=disabled EVERYWHERE: SMB1396 is the only device that can physically
+ * damage device/operator. Enable only after charge-pump-findings.md safety
+ * gates (0x2600-0x27ff dump, ICHG/IIN<=500mA, temp watchdog, attended) are met.
+ * Driver is ours; the vendor phandle (interrupt-parent/pinctrl) is intentionally
+ * omitted until the driver lands. Then add interrupts + pm8150l GPIO6 pinctrl.
+ */
+&i2c15 {
+	smb1396: smb1396@34 {
+		compatible = "qcom,i2c-pmic";
+		reg = <0x34>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		interrupt-controller;
+		#interrupt-cells = <3>;
+		qcom,periph-map = <0x06 0x26 0x27>;
+		status = "disabled";
+
+		div2_cp: div2-cp {
+			compatible = "qcom,smb1396-div2-cp-master";
+			status = "disabled";
+		};
+	};
+
+	smb1396_slave: smb1396@35 {
+		compatible = "qcom,i2c-pmic";
+		reg = <0x35>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+
+		div2_cp_slave: div2-cp-slave {
+			compatible = "qcom,smb1396-div2-cp-slave";
+			status = "disabled";
 		};
 	};
 };

@@ -1,6 +1,6 @@
 # Technical Bring-up Notes — TB-9707F (SM8250-AC)
 
-Architectural constraints and root causes behind the patch series in `patches/` (`0001`–`0048`).
+Architectural constraints and root causes behind the patch series in `patches/` (`0001`–`0059`).
 
 ## 1. Embedded Device Tree (`0004`)
 
@@ -8,7 +8,7 @@ Qualcomm ABL validates the device tree appended to `boot.img` and refuses to boo
 The image therefore boots with the stock vendor DTB at the tail of `boot.img`, while `setup_arch()` redirects `__fdt_pointer` to the mainline board DTB linked into the kernel binary (`y700_dtb.S`) before `setup_machine_fdt()`.
 `linux,initrd-start` and `linux,initrd-end` are copied out of the vendor FDT after `paging_init()` so the initramfs remains reachable.
 
-## 2. Bonded Dual-DSI C-PHY Display (`0005`–`0014`, `0028`, `0037`–`0039`)
+## 2. Bonded Dual-DSI C-PHY Display (`0005`–`0014`, `0028`, `0037`–`0039`, `0055`)
 
 - **MDSS Reset & Command-DMA Ordering**: The bootloader leaves `VID_MODE_EN` active for splash scanout. A full MDSS core reset, clearing `VID_MODE_EN` during `dsi_sw_reset()`, programming software-only command triggers (without TE gating), and starting video mode in `atomic_enable()` (after `drm_panel_prepare()`) are required so LP-11 DCS panel initialization succeeds reliably.
 - **7nm C-PHY Lane & Clock Configuration**:
@@ -16,6 +16,7 @@ The image therefore boots with the stock vendor DTB at the tail of `boot.img`, w
   - `dispcc-sm8250` uses `clk_rcg2_shared_no_init_park_ops` on the MDP clock so boot-time init does not park the active bootloader PLL.
   - In bonded dual-DSI mode, `msm_dsi_phy_enable()` resets both PHYs and skips `restore_state()` for the slave PHY. `dsi_pll_7nm_vco_prepare()` must explicitly mirror the master's `CMN_CLK_CFG0` (`pix_clk_div` / `bit_clk_div`) and `CMN_CLK_CFG1` (`DSICLK_SEL`) onto the slave PHY before enabling the PLL, and `REG_DSI_CPHY_MODE_CTRL` must be written before asserting `DSI_CTRL_ENABLE`.
   - In bonded dual-INTF mode, only the master INTF timing engine is started (`0028`).
+- **Dual-DSI Command Broadcast (`0055`)**: Bonded DSI0/DSI1 command broadcast ensures panel DCS commands reach both links atomically without per-link skew.
 - **Panel Power & Reset**: The NT36523 panel requires `vddio` (20 ms settle) → `vdd` → `lab` / `ibb` (20 ms settle) followed by the 5-pulse reset sequence `<1 10><0 10><1 10><0 10><1 20>`.
 
 ## 3. NT36523 TDDI Touch Initialization (`0017`, `0031`)
@@ -23,12 +24,18 @@ The image therefore boots with the stock vendor DTB at the tail of `boot.img`, w
 Touch and display share the same NT36523 TDDI IC and power rails. Running SPI resets or RAM firmware download during early `spi_driver.probe()` collides with `panel-novatek-nt36523` prepare and DSI bring-up.
 When attached as a DRM panel follower, `nt36523_ts` defers all SPI resets, firmware download, ESD polling, and IRQ enable until `.panel_enabled()` and tears down cleanly in `.panel_disabling()` / `remove()`.
 
-## 4. QDSP6 Audio Stack (`0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045`)
+## 4. QDSP6 Audio Stack (`0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045`, `0049`–`0054`)
 
 - **24-bit Container & Routing**: SM8250 ADSP ASM rejects 32 valid-bit streams; playback uses 24-bit samples (`S24_LE` / `S24_3LE`) with `q6asm` V3 format block, 32-bit MI2S slot width on CS35L45 (`IBIT = fs × ch × 32`), `q6routing` `S24_3LE`/`S32_LE` bit-width handling, `q6adm` `endpoint_id_2 = 0xFFFF`, and `u32` sample rate in `q6afe` CDC-DMA (preventing `u16` overflow at 96 kHz).
 - **SoundWire RX/TX Asymmetry**: `swr1` (WCD9385 RX DAC) follows PCM sample width, whereas `swr2` (WCD9385 TX ADC) requires 1-bit PDM (`qcom,ports-word-length = 0xff`).
 - **44.1 kHz Family PLL & LPASS Core Voting**: On SM8250 `adsp.mbn`, 48/96 kHz MI2S IBIT clocks source from `lpass_aon_cc_pll`, whereas 44.1/88.2/176.4 kHz source from `lpass_audio_cc_pll` under `lpass_audio_hm_gdsc`. Once LPASS macro devices runtime-suspend and devote clocks to 0, enabling a 44.1 kHz MI2S IBIT without holding both `LPASS_CORE_HW_MACRO` and `LPASS_CORE_HW_DCODEC` votes crashes ADSP. `q6afe-dai` votes both blocks while MI2S IBIT is active; `q6afe` handles `0x100f4`/`0x100f6` basic responses; `q6dsp-lpass-clocks` sets drvdata before registering clocks to prevent NULL dereference during ADSP SSR.
-- **Headphone Teardown Pop**: Resolved by clearing `ignore_pmdown_time` on DPCM frontends, tracking active WCD Class-H states as a bitmask, and fixing the `HPHL_DAC` `POST_PMD` HD2 register typo (`_R` → `_L`).
+- **Headphone Teardown Pop**: Resolved by clearing `ignore_pmdown_time` on DPCM frontends, tracking active WCD Class-H states as a bitmask (with idempotent `PRE_DAC`/`POST_PA` guards in `0053`), and fixing the `HPHL_DAC` `POST_PMD` HD2 register typo (`_R` → `_L`).
+- **CS35L45 Halo DSP Speaker Protection (`0049`)**: Ported from `CirrusLogic/linux-drivers` (`2edc3abcd`) for dual-speaker protection (`SPK1`/`SPK2`), adding mailbox/global-error handling, hibernate entry and wake pre/postflight, component remove teardown, `system_dfl_wq` migration, and flushing `dsp_pmd_work` in `cs35l45_global_en_ev(PRE_PMD)` before clearing `GLOBAL_EN` so the Halo DSP reaches `CSPL_PR_PAUSED` instead of stalling in `CSPL_PR_FADE_OUT (2)`.
+- **Audio Lifecycle & ADSP SSR Hardening (`0044`–`0045`, `0050`–`0054`)**:
+  - `q6afe`/`q6afe-dai` (`0044`, `0045`, `0050`): wait synchronously for `LPASS_CORE_HW_DEVOTE_REQUEST` basic responses, stop AFE ports before disabling IBIT clocks and unvoting MACRO/DCODEC, bound APR waits (`q6wait.h`), abort in-flight waits on teardown, check ADSP readiness before version queries, roll back `q6asm-dai` prepare failures, and use `pm_clk_resume_checked()` across LPASS macros and LPI pinctrl.
+  - `pdr_interface` (`0051`): send synchronous `qmi_txn_wait()` INDACK on `SERVREG_SERVICE_STATE_UP` before invoking client UP callbacks while keeping callback-before-INDACK ordering on `DOWN`.
+  - `soundwire/qcom` (`0052`) & `wcd938x` (`0053`): preserve DT IRQ trigger type with `IRQF_ONESHOT` (preventing `hwirq` `-22` mismatch on rebind), propagate recovery errors, gate SoundWire operations during SSR, pulse `wcd938x_reset()` symmetrically on probe/unbind (asserting on remove to avoid SWR port collisions), and hold the MBHC lock in `wcd_mbhc_deinit()`.
+  - `soc-core` (`0054`): backport upstream `33a130f6ed8c` fixing duplicate CODEC DAI name UAF across card rebind.
 
 ## 5. Video Decode (`0036`)
 
@@ -41,3 +48,13 @@ When attached as a DRM panel follower, `nt36523_ts` defers all SPI resets, firmw
   - `qcom_pmic_typec_port_set_cc()` must write `TYPEC_MODE_CFG_REG` (`EN_SNK_ONLY` / `EN_SRC_ONLY` / `TYPEC_DISABLE_CMD`) and pin `TYPEC_CCOUT_CONTROL_REG` during attached `SRC <-> SNK` swaps so `PR_SWAP` (dock or gamepad PD passthrough) completes without Rp–Rp collision or dropping the host role (`0047`).
   - `qcom_pmic_typec_pdphy` must send Hard Reset with frame type `0` (not `1`, which is Cable Reset), complete TX on `PMIC_PDPHY_SIG_TX_IRQ`, and reset the PHY cleanly on RX `off -> on` transitions (`0048`).
 - **Connector DT**: `altmodes { displayport ... }` must be a direct child of `connector` (sibling of `ports`) so TCPM registers `port0.0` and binds `typec_displayport`; `sink-wait-cap-time-ms = <620>` covers the full USB-PD `tTypeCSinkWaitCap` window for slow PD passthrough accessories.
+
+## 7. Cameras (`0057`–`0058`)
+
+- **CAMCC Clocks (`0057`)**: Updates `camcc-sm8250` clock support required by the board's CCI/CAMSS camera pipelines.
+- **Sensors & VCM (`0058`)**: Adds the front Samsung S5K4H7 4-lane sensor driver (paired with `dts/s5k4h7.dtsi`) and the Giantec GT9768 VCM driver (`gt97xx.c`, based on MediaTek v2 series by Zhi Mao), and updates rear OV13B10 power-on sequencing and lens subdev binding.
+
+## 8. System Suspend (`s2idle`) & FastRPC (`0056`, `0059`)
+
+- **SoC Deep Sleep Interconnect Sync (`0056` + board DT)**: CPU-to-DDR interconnect paths in `sm8250.dtsi` are tagged `QCOM_ICC_TAG_ACTIVE_ONLY` (`0056`), and `&crypto` (`1dfa000.crypto`) is disabled in `sm8250-lenovo-tb9707f.dtsi` because `CONFIG_CRYPTO_DEV_QCE` is marked `BROKEN` in v7.3 and otherwise blocks global `icc_sync_state()`, preventing DDR/CXSD/AOSD sleep.
+- **FastRPC `TASK_FREEZABLE` & PD Lifecycle (`0059`)**: Marking userspace `fastrpc_wait_for_response()` waits `TASK_FREEZABLE` prevents the `s2idle` freezer from sending a fake signal to `hexagonrpcd-sdsp` (`-ERESTARTSYS`), which previously crashed SLPI `sensor_process` on resume. Patch `0059` also hardens PD completion, static PD ownership, and PDR recovery.

@@ -1,43 +1,20 @@
-From 07abc60413e4764dbe8efd7ae56c22c803f8287b Mon Sep 17 00:00:00 2001
+From 8f2cf213d7bcfbaca8f9643d7334fbe3a6fad62c Mon Sep 17 00:00:00 2001
 From: Jiekai He <i@seaslug.moe>
-Date: Sun, 13 Dec 2026 14:36:25 +0800
+Date: Fri, 25 Dec 2026 00:19:27 +0800
 Subject: [PATCH] ASoC: qcom: SM8250 MI2S 32-bit slots, IBIT clock vote, jack
- DAIs, and CS35L45 slot width
+ gen & fmt check
 
-- Request MI2S IBIT = fs * ch * 32 in q6i2s_hw_params() and release the
-  AFE clock vote on shutdown so rate transitions (48/96 kHz) succeed.
-- Stop forcing S16_LE / 48 kHz in sm8250_be_hw_params_fixup() and set
-  32-bit TDM slots on MI2S codec DAIs.
-- Align cs35l45 asp_wl with cs35l45->slot_width when set_tdm_slot() is used.
-- Attach headset jack on RX_CODEC_DMA_RX_0..7 in qcom_snd_parse_of().
-
-Verified on Lenovo Legion Y700 (TB-9707F, SM8250) in #19/#20/#21
-(records/audio/226-240).
+Configure SM8250 PRI_MI2S TDM 32-bit slots and IBIT clock vote, wire WCD938x jack detection with a generation counter against concurrent SSR teardown, and validate startup format/rates against ADSP constraints.
 
 Signed-off-by: Jiekai He <i@seaslug.moe>
 ---
- sound/soc/codecs/cs35l45.c       |  3 +-
- sound/soc/qcom/common.c          |  8 ++++
- sound/soc/qcom/qdsp6/q6afe-dai.c | 77 ++++++++++++++++++++++++++++++--
- sound/soc/qcom/sm8250.c          | 65 +++++++++++----------------
- 4 files changed, 110 insertions(+), 43 deletions(-)
+ sound/soc/qcom/common.c          |   8 ++
+ sound/soc/qcom/qdsp6/q6afe-dai.c |  77 ++++++++++++++++++-
+ sound/soc/qcom/sm8250.c          | 122 ++++++++++++++++++++-----------
+ 3 files changed, 160 insertions(+), 47 deletions(-)
 
-diff --git a/sound/soc/codecs/cs35l45.c b/sound/soc/codecs/cs35l45.c
-index a032bb2..167fabf 100644
---- a/sound/soc/codecs/cs35l45.c
-+++ b/sound/soc/codecs/cs35l45.c
-@@ -725,7 +725,8 @@ static int cs35l45_asp_hw_params(struct snd_pcm_substream *substream,
- 			   CS35L45_GLOBAL_FS_MASK,
- 			   global_fs << CS35L45_GLOBAL_FS_SHIFT);
- 
--	asp_wl = params_width(params);
-+	/* 槽宽由机器驱动经 set_tdm_slot 给出时，字长跟随线上槽宽 */
-+	asp_wl = cs35l45->slot_width ? cs35l45->slot_width : params_width(params);
- 
- 	if (cs35l45->slot_width)
- 		asp_width = cs35l45->slot_width;
 diff --git a/sound/soc/qcom/common.c b/sound/soc/qcom/common.c
-index 587cd70..2fe40a8 100644
+index 587cd7034..2fe40a8fe 100644
 --- a/sound/soc/qcom/common.c
 +++ b/sound/soc/qcom/common.c
 @@ -371,6 +371,14 @@ int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
@@ -56,7 +33,7 @@ index 587cd70..2fe40a8 100644
  	case TX_CODEC_DMA_TX_1:
  	case TX_CODEC_DMA_TX_2:
 diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
-index 9203456..13b0346 100644
+index 920345609..13b034663 100644
 --- a/sound/soc/qcom/qdsp6/q6afe-dai.c
 +++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
 @@ -125,18 +125,79 @@ static int q6afe_usb_hw_params(struct snd_pcm_substream *substream,
@@ -165,10 +142,18 @@ index 9203456..13b0346 100644
  	if (rc < 0)
  		dev_err(dai->dev, "fail to close AFE port (%d)\n", rc);
 diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
-index 76dc3a3..ba93032 100644
+index 76dc3a3f4..de90f02ea 100644
 --- a/sound/soc/qcom/sm8250.c
 +++ b/sound/soc/qcom/sm8250.c
-@@ -16,8 +16,6 @@
+@@ -3,6 +3,7 @@
+ 
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <sound/soc.h>
+ #include <sound/soc-dapm.h>
+@@ -16,8 +17,6 @@
  #include "usb_offload_utils.h"
  #include "sdw.h"
  
@@ -177,7 +162,35 @@ index 76dc3a3..ba93032 100644
  struct sm8250_snd_data {
  	bool stream_prepared[AFE_PORT_MAX];
  	struct snd_soc_card *card;
-@@ -62,11 +60,16 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+@@ -49,10 +48,26 @@ static void sm8250_snd_exit(struct snd_soc_pcm_runtime *rtd)
+ 	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 
+-	if (cpu_dai->id == USB_RX)
++	switch (cpu_dai->id) {
++	case DISPLAY_PORT_RX:
++		break;
++	case USB_RX:
+ 		qcom_snd_usb_offload_jack_remove(rtd,
+ 						 &data->usb_offload_jack_setup);
++		break;
++	default:
++		data->jack_setup = false;
++		break;
++	}
++}
++
++static int sm8250_snd_remove(struct snd_soc_card *card)
++{
++	struct sm8250_snd_data *data = snd_soc_card_get_drvdata(card);
+ 
++	data->jack_setup = false;
++	data->jack.jack = NULL;
++	return 0;
+ }
+ 
+ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+@@ -62,11 +77,16 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
  					SNDRV_PCM_HW_PARAM_RATE);
  	struct snd_interval *channels = hw_param_interval(params,
  					SNDRV_PCM_HW_PARAM_CHANNELS);
@@ -197,7 +210,7 @@ index 76dc3a3..ba93032 100644
  
  	return 0;
  }
-@@ -81,50 +84,34 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+@@ -81,52 +101,65 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
  
  	switch (cpu_dai->id) {
  	case PRIMARY_MI2S_RX:
@@ -246,26 +259,69 @@ index 76dc3a3..ba93032 100644
 +		 */
 +		{
 +			struct snd_soc_dai *cd;
-+			int ci;
++			int ci, ret;
 +
-+			for_each_rtd_codec_dais(rtd, ci, cd)
-+				snd_soc_dai_set_tdm_slot(cd, 0, 0, 2, 32);
++			for_each_rtd_codec_dais(rtd, ci, cd) {
++				ret = snd_soc_dai_set_tdm_slot(cd, 0, 0, 2, 32);
++				if (ret && ret != -ENOTSUPP)
++					return ret;
++			}
 +		}
  		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
 -		snd_soc_dai_set_sysclk(cpu_dai,
 -			Q6AFE_LPASS_CLK_ID_INT0_MI2S_IBIT,
 -			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
- 		snd_soc_dai_set_fmt(cpu_dai, fmt);
- 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+-		snd_soc_dai_set_fmt(cpu_dai, fmt);
+-		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		{
++			int ret = snd_soc_dai_set_fmt(cpu_dai, fmt);
++
++			if (ret && ret != -ENOTSUPP)
++				return ret;
++		}
++		if (cpu_dai->id == PRIMARY_MI2S_RX && of_machine_is_compatible("lenovo,tb9707f")) {
++			struct snd_soc_dai *cd;
++			int ci, ret;
++
++			for_each_rtd_codec_dais(rtd, ci, cd) {
++				ret = snd_soc_dai_set_fmt(cd, codec_dai_fmt);
++				if (ret)
++					return ret;
++			}
++		} else {
++			int ret = snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++
++			if (ret && ret != -ENOTSUPP)
++				return ret;
++		}
  		break;
  	case LPI_MI2S_TX_3:
  		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
 -		snd_soc_dai_set_sysclk(cpu_dai,
 -			Q6AFE_LPASS_CLK_ID_INT3_MI2S_IBIT,
 -			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_CAPTURE);
- 		snd_soc_dai_set_fmt(cpu_dai, fmt);
- 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+-		snd_soc_dai_set_fmt(cpu_dai, fmt);
+-		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++		{
++			int ret = snd_soc_dai_set_fmt(cpu_dai, fmt);
++
++			if (ret && ret != -ENOTSUPP)
++				return ret;
++			ret = snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
++			if (ret && ret != -ENOTSUPP)
++				return ret;
++		}
  		break;
+ 	default:
+ 		break;
+@@ -200,6 +233,7 @@ static int sm8250_platform_probe(struct platform_device *pdev)
+ 		return ret;
+ 
+ 	card->driver_name = of_device_get_match_data(dev);
++	card->remove = sm8250_snd_remove;
+ 	sm8250_add_be_ops(card);
+ 	return devm_snd_soc_register_card(dev, card);
+ }
 -- 
 2.43.0
 
