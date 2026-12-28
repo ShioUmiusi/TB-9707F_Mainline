@@ -13,11 +13,11 @@
 
 | 路径 | 说明 |
 |---|---|
-| `patches/` | 按序应用在 Linux `v7.3` 上的 61 个补丁（`0001`–`0061`） |
+| `patches/` | 按序应用在 Linux `v7.3` 上的 71 个补丁（`0001`–`0071`） |
 | `dts/` | 板级设备树（`sm8250-lenovo-tb9707f.dts`、`.dtsi`、`s5k4h7.dtsi`），详见 [dts/README.md](dts/README.md) |
 | `config/y700.config` | 合并在 `arm64 defconfig` 之上的板级配置片段 |
-| `scripts/build.sh` | 合并配置、编译内嵌 DTB 与内核镜像 |
-| `scripts/pack-boot.sh` | 打包可刷写的 Android `boot.img` |
+| `scripts/build.sh` | 合并配置、编译主 DTB、覆盖层 与内核镜像 |
+| `scripts/pack-boot.sh` | 打包可刷写的 Android `boot.img` + `dtbo.img` |
 | `docs/` | 硬件事实（[hardware.md](docs/hardware.md)）与关键根因记录（[bringup.md](docs/bringup.md)） |
 
 ## 硬件支持状态
@@ -28,7 +28,7 @@
 |---|---|---|
 | 显示（1600×2560@120Hz、双 DSI C-PHY、背光） | 可用 | NT36523 面板 + KTZ8866 背光，含 7nm bonded C-PHY 同步与双 DSI 命令广播（`0055`） |
 | 触摸与手写笔（NT36523 TDDI） | 可用 | DRM `panel_follower` `.panel_enabled` 延迟初始化 |
-| GPU（Adreno 650 / Turnip） | 可用 | — |
+| GPU（Adreno 650 / Turnip） | 可用 | ACD / DDR / GMU (305–670 MHz) |
 | 视频硬解（`qcom-iris` V4L2） | 可用 | H.264 4K60 硬解可用（`qcom-venus` 已禁用） |
 | 音频（双 CS35L45 外放、WCD9385 3.5 mm 耳机、双麦） | 可用 | 外放 24-bit / 48 kHz 开启 Halo DSP 保护，96 kHz 直通需旁路保护（开启保护时停播可能超时）；耳机 24-bit 48 / 96 kHz、全双工、耳机热插拔及 `s2idle`/ADSP SSR 恢复 |
 | USB-C / USB 3.0（设备/主机、正反插、休眠） | 可用 | NB7VPQ904M 均衡与系统休眠 PM |
@@ -44,16 +44,16 @@
 ## 已知问题
 
 - **摄像头自动对焦与后摄时序**：后摄 OV13B10 + GT9768 自动对焦与后摄 74.5 fps 时序仍待进一步收口。
-- **视频解码覆盖面**：`qcom-iris` 已验证 H.264 4K60；HEVC / VP9 / 10-bit 尚未完成完整验证。
+- **视频**：Chromium VA 播放需配套用户态。直接 V4L2 VP9 仍有空 ERROR/LAST 和同一 fd 重播问题。
 - **电源管理**：系统休眠仅支持 `s2idle`（不支持 `deep`）。
 
 ## 补丁索引（供审阅）
 
-基于上游 `torvalds/linux v7.3`，共 61 个补丁（`0001`–`0061`）：
+基于上游 `torvalds/linux v7.3`，共 71 个补丁（`0001`–`0071`）：
 
 | 子系统 | 补丁 |
 |---|---|
-| 启动与 SoC 设备树 | `0001`–`0004`、`0056`（`sm8250` 内存节点与 CPU-DDR `active-only` 互联投票、`pm8150l` 标签、板级 DTB 构建、内嵌 DTB 绕过 ABL 校验） |
+| 启动与 SoC 设备树 | `0001`–`0004`、`0056`（`sm8250` 内存节点与 CPU-DDR `active-only` 互联投票、`pm8150l` 标签、板级 DTB 构建、导出 ABL 覆盖层需要的符号） |
 | 显示（DSI / DPU / NT36523） | `0005`–`0014`、`0028`、`0037`–`0039`、`0055`（7nm C-PHY 通道与从 PHY 时钟同步、MDP 时钟不驻留、命令/视频时序、NT36523 复位与面板参数、MDSS 复位、双 INTF 主时钟引擎、双 DSI 命令广播） |
 | 早期调试串口 | `0015` |
 | 供电与充电 | `0016`、`0019`（PM8150B 充电基础、`qcom_smbx` SMB5 支持） |
@@ -63,6 +63,11 @@
 | 视频硬解（`qcom-iris`） | `0036`（`iris_vdec_qbuf()` 延迟入队 CAPTURE buffer） |
 | 摄像头（CAMCC / I2C 传感器与 VCM） | `0057`–`0058`（`camcc-sm8250` 时钟、前摄 S5K4H7、GT97xx VCM 与后摄 OV13B10 适配） |
 | FastRPC 与 `s2idle` | `0059`（`fastrpc` PD 生命周期、静态 PD 所有权与 `freezable` 调用等待） |
+| GT97xx / CCI | `0062` |
+| A650 BCM / GMU | `0063`–`0065` |
+| UFS lane clocks | `0066` |
+| Iris Gen1 P010 / HEVC / EOS | `0067`–`0069` |
+| SCM VMID / FastRPC / remoteproc | `0070`–`0071` |
 
 详细根因分析见 [docs/bringup.md](docs/bringup.md)。
 
@@ -70,7 +75,7 @@
 
 ### 依赖
 
-`aarch64-linux-gnu-` 交叉工具链、`bc`、`bison`、`flex`、`libssl-dev`、`dtc` 与 Linux `v7.3` 源码树。
+`aarch64-linux-gnu-` 交叉工具链、`bc`、`bison`、`flex`、`libssl-dev`、`python3`, `gzip`, `device-tree-compiler` (dtc, fdtget, fdtoverlay) 与 Linux `v7.3` 源码树。
 
 ### 复现源码树并编译
 
@@ -79,23 +84,28 @@ git clone https://github.com/ShioUmiusi/TB-9707F_Mainline kernel && cd kernel
 git clone --depth 1 -b v7.3 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git tree
 cd tree
 git am ../patches/*.patch
-cp ../dts/sm8250-lenovo-tb9707f.* ../dts/s5k4h7.dtsi arch/arm64/boot/dts/qcom/
-SRCDIR=.. CONFIG=../config/y700.config ../scripts/build.sh
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" Image.gz modules
+../scripts/build.sh
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" modules
+cd ..
 ```
 
 ### 固件与 initramfs 前提
 
-- **内嵌设备树**：高通 ABL 会校验 `boot.img` 尾部 DTB 并拒绝主线设备树，因此 `boot.img` 仍保留原厂 DTB，内核启动后由补丁 `0004` 切换至内嵌的主线 DTB。
+- **原生 ABL**：主 DTB 与覆盖层配套使用，内存由 ABL 填入。仅验证 8 GB 机型，其他板号与 12 GB 待验。
 - **原厂固件**：显示、触摸、音频、视频硬解、蓝牙与 USB/Type-C 驱动已内建（`=y`）；需从本机原厂分区提取以下固件放入 initramfs（本仓库不分发任何专有固件）：
   `adsp.mbn`、`slpi.mbn`、`cdsp.mbn`、`novatek/nt36523.bin`、`qca/htbtfw20.tlv`、`qca/htnv20.bin`。
 - **扬声器**：在 `/lib/firmware/cirrus/` 保留原厂两套 `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` 的对应关系，以及本机校准文件 `tb9707f-speakers.bin`。
 
 ### 打包与刷写
 
+使用本机配套的 v2 boot 和单项 DTBO 模板，输出目录须尚未创建。两镜像均刷写成功后才能重启。
+
 ```sh
-scripts/pack-boot.sh <stock-boot.img> tree/build/arch/arm64/boot/Image.gz <initramfs.cpio.gz> out/boot.img
-fastboot flash boot out/boot.img && fastboot reboot
+scripts/pack-boot.sh boot-template.img dtbo-template.img \
+    tree/build/arch/arm64/boot/Image initramfs.cpio.gz \
+    tree/build/arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dtb \
+    tree/build/board.dtbo out
+fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot reboot
 ```
 
 ## 免责声明

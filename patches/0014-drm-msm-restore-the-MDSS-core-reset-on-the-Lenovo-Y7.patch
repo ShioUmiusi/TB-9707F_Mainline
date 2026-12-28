@@ -15,22 +15,6 @@ cannot take them over.
 
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
-
- arch/arm64/kernel/y700_dtb.S   |  2 +-
- drivers/gpu/drm/msm/msm_mdss.c | 12 +++++++++---
- 2 files changed, 10 insertions(+), 4 deletions(-)
-
-diff --git a/arch/arm64/kernel/y700_dtb.S b/arch/arm64/kernel/y700_dtb.S
-index fa0b200c3..1e95651f4 100644
---- a/arch/arm64/kernel/y700_dtb.S
-+++ b/arch/arm64/kernel/y700_dtb.S
-@@ -12,5 +12,5 @@
-  */
- 	.section .y700dtb, "a"
- 	.balign 8
--	.incbin "y700-dtb.dtb"
-+	.incbin "arch/arm64/kernel/y700-dtb.dtb"
- 	.balign 8
 diff --git a/drivers/gpu/drm/msm/msm_mdss.c b/drivers/gpu/drm/msm/msm_mdss.c
 index 9087c4b29..280cf653c 100644
 --- a/drivers/gpu/drm/msm/msm_mdss.c

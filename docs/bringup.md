@@ -2,11 +2,9 @@
 
 Architectural constraints and root causes behind the patch series in `patches/` (`0001`–`0061`).
 
-## 1. Embedded Device Tree (`0004`)
+## 1. Native ABL handoff (`0004`)
 
-Qualcomm ABL validates the device tree appended to `boot.img` and refuses to boot a mainline DTB directly.
-The image therefore boots with the stock vendor DTB at the tail of `boot.img`, while `setup_arch()` redirects `__fdt_pointer` to the mainline board DTB linked into the kernel binary (`y700_dtb.S`) before `setup_machine_fdt()`.
-`linux,initrd-start` and `linux,initrd-end` are copied out of the vendor FDT after `paging_init()` so the initramfs remains reachable.
+ABL loads the mainline base DTB from Android boot v2 and applies the matching DTBO entry. The board DT exports `&soc` and leaves memory for firmware. Keep model, compatible and board identity consistent. The single-entry overlay carries board ID `0x10008 0` and adds `/soc/lenovo,abl-dtbo-applied`. Tested on the 8 GB model. Use both images from one build.
 
 ## 2. Bonded Dual-DSI C-PHY Display (`0005`–`0014`, `0028`, `0037`–`0039`, `0055`)
 
@@ -38,9 +36,11 @@ When attached as a DRM panel follower, `nt36523_ts` defers all SPI resets, firmw
   - `soundwire/qcom` (`0052`) & `wcd938x` (`0053`): preserve DT IRQ trigger type with `IRQF_ONESHOT` (preventing `hwirq` `-22` mismatch on rebind), propagate recovery errors, gate SoundWire operations during SSR, pulse `wcd938x_reset()` symmetrically on probe/unbind (asserting on remove to avoid SWR port collisions), and hold the MBHC lock in `wcd_mbhc_deinit()`.
   - `soc-core` (`0054`): backport upstream `33a130f6ed8c` fixing duplicate CODEC DAI name UAF across card rebind.
 
-## 5. Video Decode (`0036`)
+## 5. Iris Gen1 (`0036`, `0067`–`0069`)
 
 `qcom-iris` replaces `qcom-venus` (`CONFIG_VIDEO_QCOM_VENUS=n`) for V4L2 H.264 4K60 hardware decode. `iris_vdec_qbuf()` defers queueing CAPTURE buffers until streaming starts to match userspace player pipelines (GStreamer / Chromium / Showtime).
+
+H.264 Baseline and HEVC Main 8-bit encode passed 96-frame tests at 640×368, 24 fps, level 3.1. Chromium 156 with a matching VA driver passed seek, EOS and replay on AVC, HEVC Main/Main10 and VP9 P0/P2. The driver is a separate userspace dependency. Direct V4L2 VP9 produces correct visible pixels and a first EOS event but still reports an empty ERROR/LAST. START on the same fd can stall. Restarting CAPTURE restores frames but misses the second EOS.
 
 ## 6. USB-C, PD Passthrough, and DP Alt Mode (`0020`–`0026`, `0046`–`0048`)
 
@@ -55,7 +55,18 @@ When attached as a DRM panel follower, `nt36523_ts` defers all SPI resets, firmw
 - **CAMCC Clocks (`0057`)**: Updates `camcc-sm8250` clock support required by the board's CCI/CAMSS camera pipelines.
 - **Sensors & VCM (`0058`)**: Adds the front Samsung S5K4H7 4-lane sensor driver (paired with `dts/s5k4h7.dtsi`) and the Giantec GT9768 VCM driver (`gt97xx.c`, based on MediaTek v2 series by Zhi Mao), and updates rear OV13B10 power-on sequencing and lens subdev binding.
 
+The integrated configuration uses built-in CAMCC and GT97xx with the CCI helper (`0062`). Camera preview and orientation were validated on an earlier build. The built-in transition has boot coverage only.
+
 ## 8. System Suspend (`s2idle`) & FastRPC (`0056`, `0059`)
 
 - **SoC Deep Sleep Interconnect Sync (`0056` + board DT)**: CPU-to-DDR interconnect paths in `sm8250.dtsi` are tagged `QCOM_ICC_TAG_ACTIVE_ONLY` (`0056`), and `&crypto` (`1dfa000.crypto`) is disabled in `sm8250-lenovo-tb9707f.dtsi` because `CONFIG_CRYPTO_DEV_QCE` is marked `BROKEN` in v7.3 and otherwise blocks global `icc_sync_state()`, preventing DDR/CXSD/AOSD sleep.
 - **FastRPC `TASK_FREEZABLE` & PD Lifecycle (`0059`)**: Marking userspace `fastrpc_wait_for_response()` waits `TASK_FREEZABLE` prevents the `s2idle` freezer from sending a fake signal to `hexagonrpcd-sdsp` (`-ERESTARTSYS`), which previously crashed SLPI `sensor_process` on resume. Patch `0059` also hardens PD completion, static PD ownership, and PDR recovery.
+
+The SCM and FastRPC patches (`0070`–`0071`) preserve high VMIDs and pair a fixed ADSP heap with context-bank reuse and remoteproc teardown. Normal boot, sensor rotation and RTC resume exercised the integrated stack. Forced SSR cleanup and platform sleep residency remain unverified.
+
+## 9. GPU and storage
+
+- `0063`–`0065` combine seven A650 OPPs with ACD, DDR votes, secondary rail selection and boot vote cleanup. GMU initialization, rendering and return to 305 MHz passed. Individual ACD readback and performance attribution were outside the test.
+- `0066` balances UFS lane clocks. After each of three direct reads, runtime suspend completed and all ten monitored UFS clocks returned to zero.
+
+A650 and Iris adaptations draw on [Nioctris's Y700 work](https://github.com/Nioctris/legion-y700-g1-linux) (0107, 0105 and Gen1 experiments).

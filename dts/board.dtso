@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+/plugin/;
+
+/ {
+    model = "Lenovo Legion Y700 - TB-9707F";
+    compatible = "lenovo,tb9707f", "qcom,sm8250";
+    qcom,board-id = <0x10008 0>;
+
+    fragment@0 {
+        target = <&soc>;
+        __overlay__ {
+            lenovo,abl-dtbo-applied;
+        };
+    };
+};

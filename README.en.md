@@ -13,11 +13,11 @@ Companion userspace platform files and Ubuntu 26.04 rootfs scripts live in [TB-9
 
 | Path | Contents |
 |---|---|
-| `patches/` | 61 patches (`0001`–`0061`) applied in order on Linux `v7.3` |
+| `patches/` | 71 patches (`0001`–`0071`) applied in order on Linux `v7.3` |
 | `dts/` | Board device tree (`sm8250-lenovo-tb9707f.dts`, `.dtsi`, `s5k4h7.dtsi`); see [dts/README.md](dts/README.md) |
 | `config/y700.config` | Board config fragment merged on top of `arm64 defconfig` |
-| `scripts/build.sh` | Merges config and builds the embedded DTB and kernel image |
-| `scripts/pack-boot.sh` | Packs a flashable Android `boot.img` |
+| `scripts/build.sh` | Merges config and builds the base DTB, overlay and kernel image |
+| `scripts/pack-boot.sh` | Packs paired Android `boot.img` + `dtbo.img` |
 | `docs/` | Hardware reference ([hardware.md](docs/hardware.md)) and bring-up root causes ([bringup.md](docs/bringup.md)) |
 
 ## Hardware Status
@@ -28,7 +28,7 @@ Features are listed as working only after verification on hardware:
 |---|---|---|
 | Display (1600×2560@120Hz, dual-DSI C-PHY, backlight) | Works | NT36523 panel + KTZ8866 backlight, including 7nm bonded C-PHY sync and dual-DSI command broadcast (`0055`) |
 | Touch & stylus (NT36523 TDDI) | Works | Deferred `.panel_enabled` init via DRM `panel_follower` |
-| GPU (Adreno 650 / Turnip) | Works | — |
+| GPU (Adreno 650 / Turnip) | Works | ACD / DDR / GMU (305–670 MHz) |
 | Video decode (`qcom-iris` V4L2) | Works | H.264 4K60 verified (`qcom-venus` disabled) |
 | Audio (2× CS35L45 speakers, WCD9385 3.5 mm jack, dual-mic) | Works | Protected speakers at 24-bit / 48 kHz. Direct 96 kHz speaker playback bypasses protection. Protected 96 kHz can time out on PAUSE. Headphones at 24-bit 48 / 96 kHz, full-duplex, jack hotplug, and `s2idle`/ADSP SSR recovery |
 | USB-C / USB 3.0 (device/host, orientation, suspend) | Works | NB7VPQ904M EQ and system sleep PM |
@@ -44,16 +44,16 @@ Features are listed as working only after verification on hardware:
 ## Known Issues
 
 - **SLPI SSR on suspend resume**: Resuming from `s2idle` can trigger a `sensor_process` fatal error on SLPI (`5c00000.remoteproc`), which remoteproc SSR recovers automatically without interrupting the rest of the system.
-- **Video codec coverage**: `qcom-iris` H.264 4K60 decode is verified; HEVC / VP9 / 10-bit decode have not been fully verified yet.
+- **Video**: Chromium VA playback requires matching userspace. Direct V4L2 VP9 still returns an empty ERROR/LAST and has same-fd restart issues.
 - **Suspend mode**: Only `s2idle` is supported (`deep` is not supported).
 
 ## Patch Series (For Reviewers)
 
-61 patches (`0001`–`0061`) on top of upstream `torvalds/linux v7.3`:
+71 patches (`0001`–`0071`) on top of upstream `torvalds/linux v7.3`:
 
 | Area | Patches |
 |---|---|
-| Boot & SoC DT | `0001`–`0004`, `0056` (`sm8250` memory unit-addresses & CPU-DDR active-only interconnect tags, `pm8150l` label, board DTB target, embedded DTB for ABL) |
+| Boot & SoC DT | `0001`–`0004`, `0056` (`sm8250` memory unit-addresses & CPU-DDR active-only interconnect tags, `pm8150l` label, board DTB target, DT symbols for ABL) |
 | Display (DSI / DPU / NT36523) | `0005`–`0014`, `0028`, `0037`–`0039`, `0055` (7nm C-PHY lane & slave PHY clock sync, dispcc MDP clock, cmd/video ordering, NT36523 reset/modes, MDSS reset, bonded master INTF timing, dual-DSI command broadcast) |
 | Early console | `0015` |
 | Power & charging | `0016`, `0019` (PM8150B charger base, `qcom_smbx` SMB5 support) |
@@ -63,6 +63,11 @@ Features are listed as working only after verification on hardware:
 | Video decode (`qcom-iris`) | `0036` (defer CAPTURE buffers in `iris_vdec_qbuf()` until streaming) |
 | Cameras (CAMCC / I2C sensors & VCM) | `0057`–`0058` (`camcc-sm8250` clocks, front S5K4H7, GT97xx VCM, and rear OV13B10 adaptation) |
 | FastRPC & `s2idle` | `0059` (`fastrpc` PD lifecycle, static PD ownership, and freezable invoke wait) |
+| GT97xx / CCI | `0062` |
+| A650 BCM / GMU | `0063`–`0065` |
+| UFS lane clocks | `0066` |
+| Iris Gen1 P010 / HEVC / EOS | `0067`–`0069` |
+| SCM VMID / FastRPC / remoteproc | `0070`–`0071` |
 
 See [docs/bringup.md](docs/bringup.md) for root causes behind each group.
 
@@ -70,7 +75,7 @@ See [docs/bringup.md](docs/bringup.md) for root causes behind each group.
 
 ### Prerequisites
 
-`aarch64-linux-gnu-` cross-toolchain, `bc`, `bison`, `flex`, `libssl-dev`, `dtc`, and a Linux `v7.3` source tree.
+`aarch64-linux-gnu-` cross-toolchain, `bc`, `bison`, `flex`, `libssl-dev`, `python3`, `gzip`, `device-tree-compiler` (dtc, fdtget, fdtoverlay), and a Linux `v7.3` source tree.
 
 ### Reproduce the tree and build
 
@@ -79,23 +84,28 @@ git clone https://github.com/ShioUmiusi/TB-9707F_Mainline kernel && cd kernel
 git clone --depth 1 -b v7.3 https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git tree
 cd tree
 git am ../patches/*.patch
-cp ../dts/sm8250-lenovo-tb9707f.* arch/arm64/boot/dts/qcom/
-SRCDIR=.. CONFIG=../config/y700.config ../scripts/build.sh
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" Image.gz modules
+../scripts/build.sh
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" modules
+cd ..
 ```
 
 ### Boot & firmware requirements
 
-- **Embedded DTB**: Qualcomm ABL validates the DTB appended to `boot.img` and rejects mainline device trees. Keep the stock DTB at the tail of `boot.img`; patch `0004` switches `__fdt_pointer` to the mainline board DTB linked into the kernel image.
+- **Native ABL**: Use the paired base DTB and overlay. ABL supplies memory. Tested on 8 GB only. Other board IDs and 12 GB remain unverified.
 - **Proprietary firmware**: Display, touch, audio, video decode, Bluetooth, and USB/Type-C drivers are built-in (`=y`). Extract the following firmware from your own stock partitions and include them in the initramfs (no proprietary firmware is distributed in this repository):
   `adsp.mbn`, `slpi.mbn`, `cdsp.mbn`, `novatek/nt36523.bin`, `qca/htbtfw20.tlv`, `qca/htnv20.bin`.
 - **Speakers**: Keep the two stock `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` pairs in their original order under `/lib/firmware/cirrus/`, together with the device-specific `tb9707f-speakers.bin` calibration file.
 
 ### Pack and flash
 
+Use matching boot v2 and single-entry DTBO templates from this device and a fresh output directory. Flash both images before rebooting.
+
 ```sh
-scripts/pack-boot.sh <stock-boot.img> tree/build/arch/arm64/boot/Image.gz <initramfs.cpio.gz> out/boot.img
-fastboot flash boot out/boot.img && fastboot reboot
+scripts/pack-boot.sh boot-template.img dtbo-template.img \
+    tree/build/arch/arm64/boot/Image initramfs.cpio.gz \
+    tree/build/arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dtb \
+    tree/build/board.dtbo out
+fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot reboot
 ```
 
 ## Disclaimer

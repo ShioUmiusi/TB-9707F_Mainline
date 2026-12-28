@@ -12,12 +12,10 @@
 ```sh
 git checkout v7.3
 git am ../patches/*.patch
-cp ../dts/sm8250-lenovo-tb9707f.dts ../dts/sm8250-lenovo-tb9707f.dtsi ../dts/s5k4h7.dtsi \
-   arch/arm64/boot/dts/qcom/
-SRCDIR=.. CONFIG=../config/y700.config ../scripts/build.sh
+../scripts/build.sh
 ```
 
-`scripts/build.sh` 会自动拷贝 `dts/` 下的板级设备树文件、编译 `sm8250-lenovo-tb9707f.dtb`，并将其复制到 `build/arch/arm64/kernel/y700-dtb.dtb` 链入内核镜像。
+构建脚本复制板级源码，编译主 DTB 和 `board.dtso`，输出 `build/board.dtbo`。使用仓库首页的打包命令生成配套镜像。
 
 ## 文件
 

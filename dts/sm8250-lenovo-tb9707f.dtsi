@@ -264,16 +264,6 @@
 		enable-active-high;
 	};
 
-	/* Real RAM map as ABL reports it on this tablet (see ABL log "Add Base"
-	 * lines). Stated explicitly so the kernel has usable memory even if the
-	 * bootloader does not patch our node. */
-	memory {
-		device_type = "memory";
-		reg = <0x0 0x80000000 0x0 0x3bb00000>,
-		      <0x0 0xc0000000 0x0 0xc0000000>,
-		      <0x1 0x80000000 0x1 0x0>;
-	};
-
 	reserved-memory {
 		xbl_aop_mem: xbl-aop@80600000 {
 			reg = <0x0 0x80600000 0x0 0x260000>;
@@ -746,7 +736,45 @@
 };
 
 &gmu {
+	qcom,qmp = <&aoss_qmp>;
 	status = "okay";
+};
+
+&gpu_opp_table {
+	opp-670000000 {
+		opp-peak-kBps = <10687500>;
+		qcom,opp-acd-level = <0x802b5ffd>;
+	};
+
+	opp-587000000 {
+		opp-peak-kBps = <10687500>;
+		qcom,opp-acd-level = <0x802b5ffd>;
+	};
+
+	opp-525000000 {
+		opp-peak-kBps = <6074218>;
+		qcom,opp-acd-level = <0x802b5ffd>;
+	};
+
+	opp-490000000 {
+		opp-peak-kBps = <6074218>;
+		qcom,opp-acd-level = <0xa02b5ffd>;
+	};
+
+	opp-441600000 {
+		opp-peak-kBps = <6074218>;
+		qcom,opp-acd-level = <0xa02b5ffd>;
+	};
+
+	opp-400000000 {
+		opp-peak-kBps = <6074218>;
+		qcom,opp-acd-level = <0xa02b5ffd>;
+	};
+
+	opp-305000000 {
+		opp-peak-kBps = <1761718>;
+		qcom,opp-acd-level = <0xa02b5ffd>;
+	};
 };
 
 &gpi_dma0 {
@@ -762,6 +790,9 @@
 };
 
 &gpu {
+	interconnects = <&gem_noc MASTER_GRAPHICS_3D QCOM_ICC_TAG_ALWAYS
+			 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+	interconnect-names = "gfx-mem";
 	status = "okay";
 };
 

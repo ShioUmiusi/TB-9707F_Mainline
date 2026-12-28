@@ -1,0 +1,24 @@
+From d95f47147378c9cd64d1cdea51f7cc8ac196d602 Mon Sep 17 00:00:00 2001
+From: Jiekai He <i@seaslug.moe>
+Date: Mon, 28 Dec 2026 00:23:03 +0800
+Subject: [PATCH] media: iris: use visible Gen1 HEVC input dimensions to avoid
+ scaling padding
+
+---
+ drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index f1b01a19e..6c24f12ee 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -882,7 +882,8 @@ static int iris_hfi_gen1_set_resolution(struct iris_inst *inst, u32 plane)
+ 		fs.buffer_type = HFI_BUFFER_INPUT;
+ 		fs.width = inst->fmt_src->fmt.pix_mp.width;
+ 		fs.height = inst->fmt_src->fmt.pix_mp.height;
+-		if (inst->domain == ENCODER && inst->codec == V4L2_PIX_FMT_H264) {
++		if (inst->domain == ENCODER &&
++		    (inst->codec == V4L2_PIX_FMT_H264 || inst->codec == V4L2_PIX_FMT_HEVC)) {
+ 			fs.width = inst->crop.width;
+ 			fs.height = inst->crop.height;
+ 		}
