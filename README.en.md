@@ -92,10 +92,10 @@ cd ..
 ### Boot & firmware requirements
 
 - **Native ABL**: Use the paired base DTB and overlay. ABL supplies memory. Local 8 GB boot and [independent 12 GB boot](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1#issuecomment-8156321117) confirmed. The latter used b723c93 (70 patches), paired images and `0x10008 0`, with Halo DSP Protection and stereo verified using 38268d2 UCM. RAM size does not establish board ID.
-- **Proprietary firmware**: Display, touch, audio, video decode, Bluetooth, and USB/Type-C drivers are built-in (`=y`). Extract the following firmware from your own stock partitions and include them in the initramfs (no proprietary firmware is distributed in this repository):
+- **Firmware**: Use the ZUI 15.0.361 files from [TB-9707F_Firmware](https://github.com/ShioUmiusi/TB-9707F_Firmware). Verify `sha256sums.txt` and install the listed files under `/lib/firmware/`, preserving their paths. Include the following early firmware in the initramfs as well.
   `qcom/sm8250/adsp.mbn`, `qcom/sm8250/slpi.mbn`, `qcom/sm8250/cdsp.mbn`, `qcom/sm8250/venus.mbn`, `qcom/sm8250/a650_zap.mbn`, `novatek/nt36523.bin`, `qca/htbtfw20.tlv`, `qca/htnv20.bin`.
 - **Speakers**: Keep the two stock `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` pairs in their original order under `/lib/firmware/cirrus/`, together with the device-specific `tb9707f-speakers.bin` calibration file.
-- **[Deployment checks](docs/deployment.md)**: ZUI 15.0.361 OTA supplies split SLPI files in modem.img. For ZUI 13, extract `slpi.mbn` from the root of the stock ZUI 13.0.586 QPST ZIP to `/lib/firmware/qcom/sm8250/slpi.mbn`. Active scene switching uses six optional stock `spk{1,2}_fast_switch_{music,voicecall,ringtone}.txt` files under `/lib/firmware/cirrus/`.
+- **[Deployment checks](docs/deployment.md)**: SLPI loads `/lib/firmware/qcom/sm8250/slpi.mbn`. Active scene switching uses the six `spk{1,2}_fast_switch_{music,voicecall,ringtone}.txt` files under `/lib/firmware/cirrus/` on demand.
 - Install the updated Ubuntu `tb9707f-ids` and matching units. Require `/run/tb9707f-factory/speakers-ready` before first UCM/DSP Boot. Calibration comes from local read-only persist each boot independently of Bluetooth. Never share it.
 - After independently confirming board ID, run `python3 scripts/dtbo-template.py stock/dtbo.img dtbo-template.img` to select a single entry for packing only.
 
@@ -119,6 +119,14 @@ fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot
 - Check local laws and warranty terms before flashing, keep a restorable stock image, and ensure the bootloader is unlocked.
 
 ## Acknowledgements
+
+Thanks to the three contributors who tested on 12 GB tablets and shared their results.
+
+- [QingTin-YL](https://github.com/QingTin-YL) ([#1](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1#issuecomment-8156321117)) — Retested native ABL boot, Halo DSP Protection and stereo playback, and documented the missing first-boot calibration step.
+- [Nioctris](https://github.com/Nioctris) ([#2](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/2)) — Shared the ABL memory layout and register readings from both DSI PHYs, retested the display patch and flagged the float-voltage conversion issue.
+- [no7749](https://github.com/no7749) ([#2](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/2#issuecomment-8122709271)) — Verified GNOME Wayland boot and SSC sensors on Ubuntu 26.04 and supplied USB-C power measurements.
+
+Other contributions and references
 
 - [Nioctris](https://github.com/Nioctris) — [native ABL FDT handoff with a matching DTBO](https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md), A650 BCM table (0107 → 0063), and Iris Gen1 work (0105 → 0067).
 - Ramon Jesus Miranda — SCM VMID (0070, ad767897c007)

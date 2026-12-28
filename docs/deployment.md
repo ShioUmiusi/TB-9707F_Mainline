@@ -62,7 +62,7 @@ are left intact with an error. Inspect them manually before retrying.
 
 Keep both stock Protection .wmfw/.bin pairs in their original side order.
 Active fast switching additionally requests these six files on demand.
-Copy from stock /vendor/firmware/ to /lib/firmware/cirrus/:
+The firmware repository supplies all six under `cirrus/`:
 
 ```text
 spk1_fast_switch_music.txt
@@ -83,17 +83,10 @@ Investigate missing calibration or failed Boot events separately.
 
 ## Sensors and stereo orientation
 
-Use a consistent stock build. For ZUI 15.0.361_231110, the
-TB-9707F_Firmware layout mirrors /lib/firmware. Verify its sha256sums.txt
-and install only the listed paths. The OTA stores SLPI as image/slpi.mdt
-and image/slpi.bNN in modem.img. Reassemble the segments at their ELF
-file offsets. The metadata file alone is insufficient. Keep device-specific
-calibration outside that tree. Do not mix this set with QPST files.
-
-The TB-9707F CN ZUI 13.0.586 QPST ZIP contains **slpi.mbn at archive root**
-(7,297,124 bytes in this sample). Extract locally with
-`unzip -n stock-qpst.zip slpi.mbn -d staging` and install it as
-`/lib/firmware/qcom/sm8250/slpi.mbn` including the early firmware tree.
+Use the ZUI 15.0.361_231110 set from [TB-9707F_Firmware](https://github.com/ShioUmiusi/TB-9707F_Firmware).
+Verify `sha256sums.txt` and preserve the listed paths under `/lib/firmware/`.
+The repository supplies the assembled `qcom/sm8250/slpi.mbn`. Include it
+in the initramfs for early loading. Keep per-device calibration separate.
 Check the SLPI remoteproc state and actual sensor events independently.
 
 SSC runs on SLPI. The Ubuntu sensor setup provides sensor configuration,
