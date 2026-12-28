@@ -1,26 +1,15 @@
-From 129dbfd2ef5cb6e2e37a7aef4121f5b1237af07d Mon Sep 17 00:00:00 2001
 From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 7 Nov 2026 05:29:32 +0800
-Subject: [PATCH 3/18] arm64: dts: qcom: build the Lenovo Y700 device tree
+Subject: [PATCH] arm64: dts: qcom: build the Lenovo Y700 device tree
 
-The Legion Y700 Gen1 is an SM8250-AC (kona v2.1) tablet with 8 GiB of RAM,
-a Novatek NT36523 panel driven over two 3-lane DSI links in C-PHY mode, and
-a KTZ8866 backlight controller.
-
-Working so far: SMP, storage (USB mass storage rootfs), pinctrl, thermal,
-the display pipeline, and USB gadget (the only console - no UART is wired
-out on this board).
-
-Not working yet: cpufreq and cpuidle (the DT has no interconnects),
-audio, camera, Wi-Fi, USB host mode, and the KTZ8866 backlight, which is
-left out of the panel node on purpose because it defers probing and would
-defer the panel with it.
+Build the board DTB with symbols so ABL can resolve the SoC target
+in the matching board overlay.
 
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
-index 1c86e7e98..651b681f7 100644
+index 1c86e7e98..806ff26c6 100644
 --- a/arch/arm64/boot/dts/qcom/Makefile
 +++ b/arch/arm64/boot/dts/qcom/Makefile
 @@ -363,6 +363,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-mtp.dtb
@@ -31,3 +20,10 @@ index 1c86e7e98..651b681f7 100644
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-mtp.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-samsung-r8q.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sm8250-samsung-x1q.dtb
+@@ -473,3 +474,6 @@ x1p64100-microsoft-denali-el2-dtbs	:= x1p64100-microsoft-denali.dtb x1-el2.dtbo
+ dtb-$(CONFIG_ARCH_QCOM)	+= x1p64100-microsoft-denali.dtb x1p64100-microsoft-denali-el2.dtb
+ x1p42100-microsoft-sp12in-el2-dtbs	:= x1p42100-microsoft-sp12in.dtb x1-el2.dtbo
+ dtb-$(CONFIG_ARCH_QCOM)	+= x1p42100-microsoft-sp12in.dtb x1p42100-microsoft-sp12in-el2.dtb
++
++# ABL resolves the SoC overlay by symbol.
++DTC_FLAGS_sm8250-lenovo-tb9707f += -@

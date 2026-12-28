@@ -13,7 +13,7 @@ Companion userspace platform files and Ubuntu 26.04 rootfs scripts live in [TB-9
 
 | Path | Contents |
 |---|---|
-| `patches/` | 71 patches (`0001`–`0071`) applied in order on Linux `v7.3` |
+| `patches/` | 70 patches (`0001`, `0002`, `0003`, `0005`–`0071`) applied in order on Linux `v7.3` |
 | `dts/` | Board device tree (`sm8250-lenovo-tb9707f.dts`, `.dtsi`, `s5k4h7.dtsi`); see [dts/README.md](dts/README.md) |
 | `config/y700.config` | Board config fragment merged on top of `arm64 defconfig` |
 | `scripts/build.sh` | Merges config and builds the base DTB, overlay and kernel image |
@@ -49,11 +49,11 @@ Features are listed as working only after verification on hardware:
 
 ## Patch Series (For Reviewers)
 
-71 patches (`0001`–`0071`) on top of upstream `torvalds/linux v7.3`:
+70 patches (`0001`, `0002`, `0003`, `0005`–`0071`) on top of upstream `torvalds/linux v7.3`:
 
 | Area | Patches |
 |---|---|
-| Boot & SoC DT | `0001`–`0004`, `0056` (`sm8250` memory unit-addresses & CPU-DDR active-only interconnect tags, `pm8150l` label, board DTB target, DT symbols for ABL) |
+| Boot & SoC DT | `0001`–`0003`, `0056` (`sm8250` memory unit-addresses & CPU-DDR active-only interconnect tags, `pm8150l` label, board DTB target, DT symbols for ABL) |
 | Display (DSI / DPU / NT36523) | `0005`–`0014`, `0028`, `0037`–`0039`, `0055` (7nm C-PHY lane & slave PHY clock sync, dispcc MDP clock, cmd/video ordering, NT36523 reset/modes, MDSS reset, bonded master INTF timing, dual-DSI command broadcast) |
 | Early console | `0015` |
 | Power & charging | `0016`, `0019` (PM8150B charger base, `qcom_smbx` SMB5 support) |
