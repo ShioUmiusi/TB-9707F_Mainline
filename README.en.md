@@ -96,7 +96,7 @@ cd ..
   `qcom/sm8250/adsp.mbn`, `qcom/sm8250/slpi.mbn`, `qcom/sm8250/cdsp.mbn`, `qcom/sm8250/venus.mbn`, `qcom/sm8250/a650_zap.mbn`, `novatek/nt36523.bin`, `qca/htbtfw20.tlv`, `qca/htnv20.bin`.
 - **Speakers**: Keep the two stock `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` pairs in their original order under `/lib/firmware/cirrus/`, together with the device-specific `tb9707f-speakers.bin` calibration file.
 - **[Deployment checks](docs/deployment.md)**: ZUI 15.0.361 OTA supplies split SLPI files in modem.img. For ZUI 13, extract `slpi.mbn` from the root of the stock ZUI 13.0.586 QPST ZIP to `/lib/firmware/qcom/sm8250/slpi.mbn`. Active scene switching uses six optional stock `spk{1,2}_fast_switch_{music,voicecall,ringtone}.txt` files under `/lib/firmware/cirrus/`.
-- Before first UCM or DSP Boot, with audio stopped and persist unmounted, run `sudo python3 scripts/factory-speakers.py`. It reads local persist independently of Bluetooth. Stop audio setup on failure. Never share calibration or redistribute proprietary firmware.
+- Install the updated Ubuntu `tb9707f-ids` and matching units. Require `/run/tb9707f-factory/speakers-ready` before first UCM/DSP Boot. Calibration comes from local read-only persist each boot independently of Bluetooth. Never share it.
 - After independently confirming board ID, run `python3 scripts/dtbo-template.py stock/dtbo.img dtbo-template.img` to select a single entry for packing only.
 
 ### Pack and flash

@@ -32,29 +32,22 @@ dtbo.img together. Never deploy the extracted template as the finished image.
 
 ## Provision before the first UCM or DSP Boot
 
-Use only this tablet's factory data. Run once during offline provisioning,
-before enabling any audio consumer. With Python 3 and e2fsprogs available,
-use the unmounted ext4 persist partition on the tablet, or substitute a
-private read-only image of that same partition on a staging host.
+Use the Ubuntu platform's updated `tb9707f-ids` and matching install.sh,
+units and drop-ins together. The 38268d2 UCM alone lacks this provisioning.
+install.sh places a link from /usr/lib/firmware/cirrus/tb9707f-speakers.bin
+to /run/tb9707f-factory/tb9707f-speakers.bin on merged-/usr systems.
+The default invocation reads persist once with ro,noload and prepares the
+file on each boot, even with pinned network addresses. Only the later
+--bluetooth phase uses hci0. Re-enable tb9707f-ids.service on upgrades.
+The audio unit checks /run/tb9707f-factory/speakers-ready before loading
+the audio stack. On failure inspect the source and destination and keep
+UCM stopped. Do not use another tablet's calibration or bypass Protection.
 
-```sh
-# On device, before audio starts
-sudo python3 scripts/factory-speakers.py
-
-# Alternatively, on the staging host
-python3 scripts/factory-speakers.py --persist /private/persist.img \
-    --output-dir rootfs/lib/firmware/cirrus
-```
-
-The default source is /dev/disk/by-partlabel/persist. debugfs reads without
--w. Do not mount persist writable or place output there. Install
-`/lib/firmware/cirrus/tb9707f-speakers.bin` in the filesystem visible at the
-first firmware request. If audio starts in the initramfs, include the same
-file and protection pairs there before packing. Keep these images private.
-For automated deployment gate all UCM consumers (including session audio)
-on successful provisioning, independently of Bluetooth or ID setup.
-On failure stop audio startup and check the source and destination.
-Do not use another tablet's file, defaults or an unprotected fallback.
+On non-systemd systems provide the same firmware link, run
+/usr/libexec/tb9707f/tb9707f-ids as root after /run and persist are available,
+and check the ready file before starting any UCM consumer. Schedule this
+before the first DSP Boot, including any early userspace audio. Do not
+bake per-device files into shared images.
 
 Input is ASCII decimal without whitespace, signs or redundant leading zeros:
 `audio/spk_{1,2}_cal_r` (1..2147483646) and
@@ -90,8 +83,8 @@ Investigate missing calibration or failed Boot events separately.
 
 ## Sensors and stereo orientation
 
-Use a consistent stock build. For ZUI 15.0.361_231110, the private
-TB-9707F_Firmware layout mirrors /lib/firmware. Verify its SHA256SUMS
+Use a consistent stock build. For ZUI 15.0.361_231110, the
+TB-9707F_Firmware layout mirrors /lib/firmware. Verify its sha256sums.txt
 and install only the listed paths. The OTA stores SLPI as image/slpi.mdt
 and image/slpi.bNN in modem.img. Reassemble the segments at their ELF
 file offsets. The metadata file alone is insufficient. Keep device-specific

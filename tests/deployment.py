@@ -21,45 +21,6 @@ class Deployment(unittest.TestCase):
         result = subprocess.run(args, cwd=self.d, capture_output=True)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
 
-    def test_calibration(self):
-        audio = self.d / 'src/audio'
-        audio.mkdir(parents=True)
-        source = self.d / 'persist.img'
-        dst = self.d / 'fw/tb9707f-speakers.bin'
-        for side in (1, 2):
-            (audio / f'spk_{side}_cal_r').write_text(str(side * 100))
-            (audio / f'spk_{side}_ambient').write_text(str(side + 10))
-
-        def generate(ok=True):
-            self.command('mkfs.ext4', '-q', '-F', '-d', 'src', source, '4M')
-            before = source.read_bytes()
-            self.command('python3', SCRIPTS / 'factory-speakers.py',
-                         '--persist', source, '--output-dir', 'fw', ok=ok)
-            self.assertEqual(before, source.read_bytes())
-
-        key = audio / 'spk_2_cal_r'
-        key.unlink()
-        generate(False)
-        for bad in ('', '0', '-1', '01', '2147483647', '1\n', '12x'):
-            key.write_text(bad)
-            generate(False)
-        key.write_text('200')
-        ambient = audio / 'spk_2_ambient'
-        ambient.write_text('2147483648')
-        generate(False)
-        self.assertFalse(dst.exists())
-        ambient.write_text('12')
-        generate()
-        expected = b'Y7C1' + struct.pack('>8I', 100, 1, 101, 11, 200, 1, 201, 12)
-        self.assertEqual(dst.read_bytes(), expected)
-        scene = expected + (struct.pack('>I', 24) + bytes(92)) * 2
-        for data, ok in ((expected, True), (scene, True), (expected + bytes(192), False),
-                         (expected[:-1], False), (expected[:-1] + b'X', False)):
-            dst.write_bytes(data)
-            inode = dst.stat().st_ino
-            generate(ok)
-            self.assertEqual((dst.stat().st_ino, dst.read_bytes()), (inode, data))
-
     def test_pair(self):
         overlay = self.d / 'overlay'
         self.command('dtc', '-@', '-I', 'dts', '-O', 'dtb', '-o', overlay,

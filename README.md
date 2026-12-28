@@ -96,7 +96,7 @@ cd ..
   `qcom/sm8250/adsp.mbn`、`qcom/sm8250/slpi.mbn`、`qcom/sm8250/cdsp.mbn`、`qcom/sm8250/venus.mbn`、`qcom/sm8250/a650_zap.mbn`、`novatek/nt36523.bin`、`qca/htbtfw20.tlv`、`qca/htnv20.bin`。
 - **扬声器**：在 `/lib/firmware/cirrus/` 保留原厂两套 `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` 的对应关系，以及本机校准文件 `tb9707f-speakers.bin`。
 - **首次部署**：见[部署与复核](docs/deployment.md)。ZUI 15.0.361 OTA 的 SLPI 来自 modem.img 内 image/slpi.mdt 及其分段。若使用 ZUI 13.0.586 QPST，可从包根目录提取 `slpi.mbn` 到 `/lib/firmware/qcom/sm8250/slpi.mbn`。主动切换场景时按需从原厂复制六份 `spk{1,2}_fast_switch_{music,voicecall,ringtone}.txt` 到 `/lib/firmware/cirrus/`。
-- 首次 UCM 或 DSP Boot 前，在音频尚未启动且 persist 未挂载时运行 `sudo python3 scripts/factory-speakers.py`，只读本机 persist，失败须停止音频初始化。无需等待蓝牙。禁止跨机复制校准或分发专有固件。
+- 安装更新后的 Ubuntu 平台 `tb9707f-ids` 和配套服务。首次 UCM/DSP Boot 前检查 `/run/tb9707f-factory/speakers-ready`，失败时停止音频初始化。校准独立于蓝牙，每次启动从本机只读 persist 生成，禁止跨机复制。
 - 独立确认本机板号后，用 `python3 scripts/dtbo-template.py stock/dtbo.img dtbo-template.img` 从原厂多项表提取单项模板。模板仅供打包。
 
 ### 打包与刷写
