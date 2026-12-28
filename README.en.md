@@ -5,6 +5,9 @@
 Mainline Linux 7.3 kernel port for the **Lenovo Legion Y700 (2022, model `TB-9707F`, Qualcomm SM8250-AC / Snapdragon 870)**.
 
 > [!WARNING]
+> **Back up the entire original `persist` partition before flashing.** This project relies on the calibration data unique to your device. Keep the backup off the device. Never erase this partition or overwrite it with a backup from another device.
+
+> [!WARNING]
 > **Status: work in progress.** This repository ships a patch series on top of upstream `torvalds/linux v7.3`, the board device tree, and a kernel config fragment — not a monolithic kernel fork. It assumes no specific distribution or desktop environment.
 
 Companion userspace platform files and Ubuntu 26.04 rootfs scripts live in [TB-9707F_Ubuntu](https://github.com/ShioUmiusi/TB-9707F_Ubuntu).
