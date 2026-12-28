@@ -13,7 +13,7 @@ Companion userspace platform files and Ubuntu 26.04 rootfs scripts live in [TB-9
 
 | Path | Contents |
 |---|---|
-| `patches/` | 59 patches (`0001`–`0059`) applied in order on Linux `v7.3` |
+| `patches/` | 61 patches (`0001`–`0061`) applied in order on Linux `v7.3` |
 | `dts/` | Board device tree (`sm8250-lenovo-tb9707f.dts`, `.dtsi`, `s5k4h7.dtsi`); see [dts/README.md](dts/README.md) |
 | `config/y700.config` | Board config fragment merged on top of `arm64 defconfig` |
 | `scripts/build.sh` | Merges config and builds the embedded DTB and kernel image |
@@ -30,7 +30,7 @@ Features are listed as working only after verification on hardware:
 | Touch & stylus (NT36523 TDDI) | Works | Deferred `.panel_enabled` init via DRM `panel_follower` |
 | GPU (Adreno 650 / Turnip) | Works | — |
 | Video decode (`qcom-iris` V4L2) | Works | H.264 4K60 verified (`qcom-venus` disabled) |
-| Audio (2× CS35L45 speakers, WCD9385 3.5 mm jack, dual-mic) | Works | CS35L45 Halo DSP protection, 44.1 / 48 / 88.2 / 96 kHz 24-bit playback, full-duplex, jack hotplug, and `s2idle`/ADSP SSR recovery |
+| Audio (2× CS35L45 speakers, WCD9385 3.5 mm jack, dual-mic) | Works | Protected speakers at 24-bit / 48 kHz. Direct 96 kHz speaker playback bypasses protection. Protected 96 kHz can time out on PAUSE. Headphones at 24-bit 48 / 96 kHz, full-duplex, jack hotplug, and `s2idle`/ADSP SSR recovery |
 | USB-C / USB 3.0 (device/host, orientation, suspend) | Works | NB7VPQ904M EQ and system sleep PM |
 | USB-C video output (DP Alt Mode / HDMI docks) | Works | 2-lane HBR2 + USB 3.0 concurrent (Pin Assignment D, 1080p@120Hz) |
 | USB-PD passthrough (`PR_SWAP`, `sink + host`) | Works | Verified with 100W PD HDMI dock (12V) and gamepad PD passthrough |
@@ -49,7 +49,7 @@ Features are listed as working only after verification on hardware:
 
 ## Patch Series (For Reviewers)
 
-59 patches (`0001`–`0059`) on top of upstream `torvalds/linux v7.3`:
+61 patches (`0001`–`0061`) on top of upstream `torvalds/linux v7.3`:
 
 | Area | Patches |
 |---|---|
@@ -59,7 +59,7 @@ Features are listed as working only after verification on hardware:
 | Power & charging | `0016`, `0019` (PM8150B charger base, `qcom_smbx` SMB5 support) |
 | Touch & haptics | `0017`, `0031` (NT36523 SPI driver and `.panel_enabled` defer), `0018` (AW8697 haptics) |
 | USB-C / PD / DP Alt Mode | `0020`–`0026`, `0046`–`0048` (NB7VPQ904M remove/EQ/`typec-mux`/sleep PM, `dwc3` `USB_ROLE_NONE`, `qcom-pmic-typec` `set_cc`/`PR_SWAP` and Hard Reset/`SIG_TX`/RX restart) |
-| Audio (QDSP6 / SoundWire / Codecs) | `0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045`, `0049`–`0054` (CS35L45 Halo DSP port & lifecycle/hibernate/flush fixes, `q6*`/APR/LPASS lifecycle & readiness, PDR sync UP INDACK, SoundWire IRQ/recovery/SSR gate, WCD938x symmetric reset/MBHC/CLSH, `soc-core` UAF backport) |
+| Audio (QDSP6 / SoundWire / Codecs) | `0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045`, `0049`–`0054`, `0060`–`0061` (CS35L45 Halo DSP port & lifecycle/hibernate/flush fixes, `q6*`/APR/LPASS lifecycle & readiness, PDR sync UP INDACK, SoundWire IRQ/recovery/SSR gate, WCD938x symmetric reset/MBHC/CLSH, `soc-core` UAF backport) |
 | Video decode (`qcom-iris`) | `0036` (defer CAPTURE buffers in `iris_vdec_qbuf()` until streaming) |
 | Cameras (CAMCC / I2C sensors & VCM) | `0057`–`0058` (`camcc-sm8250` clocks, front S5K4H7, GT97xx VCM, and rear OV13B10 adaptation) |
 | FastRPC & `s2idle` | `0059` (`fastrpc` PD lifecycle, static PD ownership, and freezable invoke wait) |
@@ -89,6 +89,7 @@ make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(npro
 - **Embedded DTB**: Qualcomm ABL validates the DTB appended to `boot.img` and rejects mainline device trees. Keep the stock DTB at the tail of `boot.img`; patch `0004` switches `__fdt_pointer` to the mainline board DTB linked into the kernel image.
 - **Proprietary firmware**: Display, touch, audio, video decode, Bluetooth, and USB/Type-C drivers are built-in (`=y`). Extract the following firmware from your own stock partitions and include them in the initramfs (no proprietary firmware is distributed in this repository):
   `adsp.mbn`, `slpi.mbn`, `cdsp.mbn`, `novatek/nt36523.bin`, `qca/htbtfw20.tlv`, `qca/htnv20.bin`.
+- **Speakers**: Keep the two stock `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` pairs in their original order under `/lib/firmware/cirrus/`, together with the device-specific `tb9707f-speakers.bin` calibration file.
 
 ### Pack and flash
 

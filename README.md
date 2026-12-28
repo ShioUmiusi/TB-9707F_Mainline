@@ -13,7 +13,7 @@
 
 | 路径 | 说明 |
 |---|---|
-| `patches/` | 按序应用在 Linux `v7.3` 上的 59 个补丁（`0001`–`0059`） |
+| `patches/` | 按序应用在 Linux `v7.3` 上的 61 个补丁（`0001`–`0061`） |
 | `dts/` | 板级设备树（`sm8250-lenovo-tb9707f.dts`、`.dtsi`、`s5k4h7.dtsi`），详见 [dts/README.md](dts/README.md) |
 | `config/y700.config` | 合并在 `arm64 defconfig` 之上的板级配置片段 |
 | `scripts/build.sh` | 合并配置、编译内嵌 DTB 与内核镜像 |
@@ -30,7 +30,7 @@
 | 触摸与手写笔（NT36523 TDDI） | 可用 | DRM `panel_follower` `.panel_enabled` 延迟初始化 |
 | GPU（Adreno 650 / Turnip） | 可用 | — |
 | 视频硬解（`qcom-iris` V4L2） | 可用 | H.264 4K60 硬解可用（`qcom-venus` 已禁用） |
-| 音频（双 CS35L45 外放、WCD9385 3.5 mm 耳机、双麦） | 可用 | CS35L45 Halo DSP 保护、44.1 / 48 / 88.2 / 96 kHz 24-bit 播放、全双工、耳机热插拔及 `s2idle`/ADSP SSR 恢复 |
+| 音频（双 CS35L45 外放、WCD9385 3.5 mm 耳机、双麦） | 可用 | 外放 24-bit / 48 kHz 开启 Halo DSP 保护，96 kHz 直通需旁路保护（开启保护时停播可能超时）；耳机 24-bit 48 / 96 kHz、全双工、耳机热插拔及 `s2idle`/ADSP SSR 恢复 |
 | USB-C / USB 3.0（设备/主机、正反插、休眠） | 可用 | NB7VPQ904M 均衡与系统休眠 PM |
 | USB-C 视频输出（DP Alt Mode / HDMI 拓展坞） | 可用 | 2-lane HBR2 + USB 3.0 并发（Pin Assignment D，1080p@120Hz） |
 | USB-PD 透传（`PR_SWAP`、`sink + host`） | 可用 | 支持拓展坞（如 100W PD 12V 档）与手柄 PD 透传 |
@@ -49,7 +49,7 @@
 
 ## 补丁索引（供审阅）
 
-基于上游 `torvalds/linux v7.3`，共 59 个补丁（`0001`–`0059`）：
+基于上游 `torvalds/linux v7.3`，共 61 个补丁（`0001`–`0061`）：
 
 | 子系统 | 补丁 |
 |---|---|
@@ -59,7 +59,7 @@
 | 供电与充电 | `0016`、`0019`（PM8150B 充电基础、`qcom_smbx` SMB5 支持） |
 | 触摸与震动 | `0017`、`0031`（NT36523 SPI 驱动与 `.panel_enabled` 延迟初始化）、`0018`（AW8697 震动） |
 | USB-C / PD / DP Alt Mode | `0020`–`0026`、`0046`–`0048`（NB7VPQ904M 移除/均衡/`typec-mux`/休眠 PM、`dwc3` `USB_ROLE_NONE`、`qcom-pmic-typec` `set_cc`/`PR_SWAP` 与 Hard Reset/`SIG_TX`/RX 复位） |
-| 音频（QDSP6 / SoundWire / Codec） | `0027`、`0029`–`0030`、`0032`–`0035`、`0040`–`0045`、`0049`–`0054`（CS35L45 Halo DSP 移植与生命周期/休眠/停流修复、`q6*`/APR/LPASS 生命周期与就绪检查、PDR UP 同步 INDACK、SoundWire IRQ/恢复/SSR 门控、WCD938x 对称复位/MBHC/CLSH、`soc-core` UAF 回移） |
+| 音频（QDSP6 / SoundWire / Codec） | `0027`、`0029`–`0030`、`0032`–`0035`、`0040`–`0045`、`0049`–`0054`、`0060`–`0061`（CS35L45 Halo DSP 移植与生命周期/休眠/停流修复、`q6*`/APR/LPASS 生命周期与就绪检查、PDR UP 同步 INDACK、SoundWire IRQ/恢复/SSR 门控、WCD938x 对称复位/MBHC/CLSH、`soc-core` UAF 回移） |
 | 视频硬解（`qcom-iris`） | `0036`（`iris_vdec_qbuf()` 延迟入队 CAPTURE buffer） |
 | 摄像头（CAMCC / I2C 传感器与 VCM） | `0057`–`0058`（`camcc-sm8250` 时钟、前摄 S5K4H7、GT97xx VCM 与后摄 OV13B10 适配） |
 | FastRPC 与 `s2idle` | `0059`（`fastrpc` PD 生命周期、静态 PD 所有权与 `freezable` 调用等待） |
@@ -89,6 +89,7 @@ make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(npro
 - **内嵌设备树**：高通 ABL 会校验 `boot.img` 尾部 DTB 并拒绝主线设备树，因此 `boot.img` 仍保留原厂 DTB，内核启动后由补丁 `0004` 切换至内嵌的主线 DTB。
 - **原厂固件**：显示、触摸、音频、视频硬解、蓝牙与 USB/Type-C 驱动已内建（`=y`）；需从本机原厂分区提取以下固件放入 initramfs（本仓库不分发任何专有固件）：
   `adsp.mbn`、`slpi.mbn`、`cdsp.mbn`、`novatek/nt36523.bin`、`qca/htbtfw20.tlv`、`qca/htnv20.bin`。
+- **扬声器**：在 `/lib/firmware/cirrus/` 保留原厂两套 `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` 的对应关系，以及本机校准文件 `tb9707f-speakers.bin`。
 
 ### 打包与刷写
 

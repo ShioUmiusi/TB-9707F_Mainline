@@ -1,6 +1,6 @@
 # Technical Bring-up Notes — TB-9707F (SM8250-AC)
 
-Architectural constraints and root causes behind the patch series in `patches/` (`0001`–`0059`).
+Architectural constraints and root causes behind the patch series in `patches/` (`0001`–`0061`).
 
 ## 1. Embedded Device Tree (`0004`)
 
@@ -24,12 +24,13 @@ The image therefore boots with the stock vendor DTB at the tail of `boot.img`, w
 Touch and display share the same NT36523 TDDI IC and power rails. Running SPI resets or RAM firmware download during early `spi_driver.probe()` collides with `panel-novatek-nt36523` prepare and DSI bring-up.
 When attached as a DRM panel follower, `nt36523_ts` defers all SPI resets, firmware download, ESD polling, and IRQ enable until `.panel_enabled()` and tears down cleanly in `.panel_disabling()` / `remove()`.
 
-## 4. QDSP6 Audio Stack (`0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045`, `0049`–`0054`)
+## 4. QDSP6 Audio Stack (`0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045`, `0049`–`0054`, `0060`–`0061`)
 
 - **24-bit Container & Routing**: SM8250 ADSP ASM rejects 32 valid-bit streams; playback uses 24-bit samples (`S24_LE` / `S24_3LE`) with `q6asm` V3 format block, 32-bit MI2S slot width on CS35L45 (`IBIT = fs × ch × 32`), `q6routing` `S24_3LE`/`S32_LE` bit-width handling, `q6adm` `endpoint_id_2 = 0xFFFF`, and `u32` sample rate in `q6afe` CDC-DMA (preventing `u16` overflow at 96 kHz).
 - **SoundWire RX/TX Asymmetry**: `swr1` (WCD9385 RX DAC) follows PCM sample width, whereas `swr2` (WCD9385 TX ADC) requires 1-bit PDM (`qcom,ports-word-length = 0xff`).
 - **44.1 kHz Family PLL & LPASS Core Voting**: On SM8250 `adsp.mbn`, 48/96 kHz MI2S IBIT clocks source from `lpass_aon_cc_pll`, whereas 44.1/88.2/176.4 kHz source from `lpass_audio_cc_pll` under `lpass_audio_hm_gdsc`. Once LPASS macro devices runtime-suspend and devote clocks to 0, enabling a 44.1 kHz MI2S IBIT without holding both `LPASS_CORE_HW_MACRO` and `LPASS_CORE_HW_DCODEC` votes crashes ADSP. `q6afe-dai` votes both blocks while MI2S IBIT is active; `q6afe` handles `0x100f4`/`0x100f6` basic responses; `q6dsp-lpass-clocks` sets drvdata before registering clocks to prevent NULL dereference during ADSP SSR.
 - **Headphone Teardown Pop**: Resolved by clearing `ignore_pmdown_time` on DPCM frontends, tracking active WCD Class-H states as a bitmask (with idempotent `PRE_DAC`/`POST_PA` guards in `0053`), and fixing the `HPHL_DAC` `POST_PMD` HD2 register typo (`_R` → `_L`).
+- **Codec teardown (`0060`–`0061`)**: Clear stale CS35L45 preload state on removal. Synchronize WCD938x slave IRQ dispatch with unbind and release IRQ mappings and domains during teardown.
 - **CS35L45 Halo DSP Speaker Protection (`0049`)**: Ported from `CirrusLogic/linux-drivers` (`2edc3abcd`) for dual-speaker protection (`SPK1`/`SPK2`), adding mailbox/global-error handling, hibernate entry and wake pre/postflight, component remove teardown, `system_dfl_wq` migration, and flushing `dsp_pmd_work` in `cs35l45_global_en_ev(PRE_PMD)` before clearing `GLOBAL_EN` so the Halo DSP reaches `CSPL_PR_PAUSED` instead of stalling in `CSPL_PR_FADE_OUT (2)`.
 - **Audio Lifecycle & ADSP SSR Hardening (`0044`–`0045`, `0050`–`0054`)**:
   - `q6afe`/`q6afe-dai` (`0044`, `0045`, `0050`): wait synchronously for `LPASS_CORE_HW_DEVOTE_REQUEST` basic responses, stop AFE ports before disabling IBIT clocks and unvoting MACRO/DCODEC, bound APR waits (`q6wait.h`), abort in-flight waits on teardown, check ADSP readiness before version queries, roll back `q6asm-dai` prepare failures, and use `pm_clk_resume_checked()` across LPASS macros and LPI pinctrl.
