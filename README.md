@@ -89,25 +89,26 @@ make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(npro
 cd ..
 ```
 
-### 固件与 initramfs 前提
+### 启动镜像
 
-- **原生 ABL**：主 DTB 与覆盖层配套使用，内存由 ABL 填入。本机 8 GB 已验证。[独立 12 GB 验收](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1#issuecomment-8156321117) 使用 b723c93 的 70 个补丁及配对镜像正常启动，配合 38268d2 UCM 验证了 Halo DSP 保护模式和双声道。该机使用 `0x10008 0`，不能按内存容量推断板号。
-- **原厂固件**：使用 [TB-9707F_Firmware](https://github.com/ShioUmiusi/TB-9707F_Firmware) 提供的 ZUI 15.0.361 固件。按 `sha256sums.txt` 校验后，将清单中的文件按原目录结构安装到 `/lib/firmware/`。以下早期启动所需文件也要放入 initramfs。
-  `qcom/sm8250/adsp.mbn`、`qcom/sm8250/slpi.mbn`、`qcom/sm8250/cdsp.mbn`、`qcom/sm8250/venus.mbn`、`qcom/sm8250/a650_zap.mbn`、`novatek/nt36523.bin`、`qca/htbtfw20.tlv`、`qca/htnv20.bin`。
-- **扬声器**：在 `/lib/firmware/cirrus/` 保留原厂两套 `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` 的对应关系，以及本机校准文件 `tb9707f-speakers.bin`。
-- **首次部署**：SLPI 固件路径为 `/lib/firmware/qcom/sm8250/slpi.mbn`。主动切换场景时按需加载 `/lib/firmware/cirrus/` 下的六份 `spk{1,2}_fast_switch_{music,voicecall,ringtone}.txt`。详见[部署与复核](docs/deployment.md)。
-- 安装更新后的 Ubuntu 平台 `tb9707f-ids` 和配套服务。首次 UCM/DSP Boot 前检查 `/run/tb9707f-factory/speakers-ready`，失败时停止音频初始化。校准独立于蓝牙，每次启动从本机只读 persist 生成，禁止跨机复制。
-- 独立确认本机板号后，用 `python3 scripts/dtbo-template.py stock/dtbo.img dtbo-template.img` 从原厂多项表提取单项模板。模板仅供打包。
+8 GB 和 [12 GB](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1#issuecomment-8156321117) 机型均已通过原生 ABL 启动验证。ABL 在启动时填写内存布局，两台设备使用同一套设备树。
 
-### 打包与刷写
+**准备 initramfs**。按 [TB-9707F_Firmware](https://github.com/ShioUmiusi/TB-9707F_Firmware) 的打包说明，将清单中的 18 份固件全部放入 initramfs 的 `/lib/firmware/`，再将完整的启动文件树打包为 `initramfs.cpio.gz`。扬声器校准由 `tb9707f-ids` 在每次启动时从本机 persist 生成。详见[部署说明](docs/deployment.md)。
 
-使用本机配套的 v2 boot 和单项 DTBO 模板，输出目录须尚未创建。两镜像均刷写成功后才能重启。
+**生成配对镜像**。将原厂 Android v2 启动镜像和 DTBO 分别保存为 `stock/boot.img` 和 `stock/dtbo.img`。下面的命令提取板号为 `0x10008 0` 的模板，将 gzip 压缩的内核、完整 initramfs 和主 DTB 打入 `boot.img`，同时生成配套的 `dtbo.img`。输出目录 `out/` 必须尚未创建。
 
 ```sh
-scripts/pack-boot.sh boot-template.img dtbo-template.img \
+set -e
+python3 scripts/dtbo-template.py stock/dtbo.img dtbo-template.img
+scripts/pack-boot.sh stock/boot.img dtbo-template.img \
     tree/build/arch/arm64/boot/Image initramfs.cpio.gz \
     tree/build/arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dtb \
     tree/build/board.dtbo out
+```
+
+两份镜像均刷写成功后再重启。
+
+```sh
 fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot reboot
 ```
 
@@ -120,13 +121,7 @@ fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot
 
 ## 致谢
 
-感谢以下三位在 12 GB 机型上进行实机测试并分享结果。
-
-- [QingTin-YL](https://github.com/QingTin-YL) ([#1](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1#issuecomment-8156321117)) — 复测原生 ABL 启动、Halo DSP 保护模式和左右声道，并补充了首次部署所需的校准步骤。
-- [Nioctris](https://github.com/Nioctris) ([#2](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/2)) — 提供 ABL 内存布局和双路 DSI PHY 读数，复测显示补丁并指出充电浮充电压换算问题。
-- [no7749](https://github.com/no7749) ([#2](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/2#issuecomment-8122709271)) — 验证 Ubuntu 26.04 下的 GNOME Wayland 启动和 SSC 传感器，并补充 USB-C 供电实测数据。
-
-其他贡献与参考
+感谢 [QingTin-YL](https://github.com/QingTin-YL)、[Nioctris](https://github.com/Nioctris)、[no7749](https://github.com/no7749) 参与实机测试（[#1](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1)、[#2](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/2)）。
 
 - [Nioctris](https://github.com/Nioctris) — [原生 ABL FDT 交接与配套 DTBO 方案](https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md)、A650 BCM 表（0107 → 0063）及 Iris Gen1 适配基础（0105 → 0067）。
 - Ramon Jesus Miranda — SCM VMID (0070, ad767897c007)

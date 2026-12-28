@@ -86,7 +86,9 @@ class Deployment(unittest.TestCase):
     def test_docs(self):
         for file in ('README.md', 'README.en.md', 'docs/bringup.md'):
             doc = (ROOT / file).read_text()
-            for token in ('8156321117', '12 GB', 'b723c93', '38268d2', 'deployment.md'):
+            for token in ('8156321117', '12 GB', 'deployment.md') + (
+                    ('b723c93', '38268d2') if file.startswith('docs/') else
+                    ('TB-9707F_Firmware', '18', 'initramfs.cpio.gz', 'tb9707f-ids')):
                 self.assertIn(token, doc)
         dts = (ROOT / 'dts/sm8250-lenovo-tb9707f.dtsi').read_text()
         doc = (ROOT / 'docs/deployment.md').read_text()

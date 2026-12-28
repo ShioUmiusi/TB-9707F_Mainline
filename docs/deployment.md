@@ -5,8 +5,7 @@
 Confirm the selected board on this device from its stock Android device tree
 (e.g. inspect the big-endian cells in /proc/device-tree/qcom,board-id or
 use `fdtget -t x stock-selected.dtb / qcom,board-id` on a known selected FDT).
-Proceed only for `10008 0`. A multi-board archive alone cannot identify your
-tablet. Never infer board ID from RAM or select by index.
+Proceed only for `10008 0`.
 
 With Python 3 and device-tree-compiler installed, use the original DTBO
 from the matching stock build. Keep the stock boot v2 template alongside it.
@@ -84,9 +83,10 @@ Investigate missing calibration or failed Boot events separately.
 ## Sensors and stereo orientation
 
 Use the ZUI 15.0.361_231110 set from [TB-9707F_Firmware](https://github.com/ShioUmiusi/TB-9707F_Firmware).
-Verify `sha256sums.txt` and preserve the listed paths under `/lib/firmware/`.
-The repository supplies the assembled `qcom/sm8250/slpi.mbn`. Include it
-in the initramfs for early loading. Keep per-device calibration separate.
+Verify `sha256sums.txt` and include all 18 files under `/lib/firmware/` in the
+same gzip initramfs, including the assembled `qcom/sm8250/slpi.mbn`.
+Keep firmware accessible after switching root for late DSP requests.
+Generate per-device calibration at runtime.
 Check the SLPI remoteproc state and actual sensor events independently.
 
 SSC runs on SLPI. The Ubuntu sensor setup provides sensor configuration,
