@@ -1,5 +1,5 @@
 From 88dfd5e43389f880564b4bb88f0d30e92dd2dba2 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Tue, 8 Dec 2026 14:57:12 +0800
 Subject: [PATCH] drm/msm/dpu: start only the master INTF timing engine for
  dual-DSI
@@ -18,7 +18,7 @@ Measured on LENOVO TB-9707F (SM8250, C-PHY dual-DSI): with only the
 master's timing engine started, both halves of the panel remain active,
 the framecount advances, and no DPU errors are logged.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c | 3 ++-
  1 file changed, 2 insertions(+), 1 deletion(-)

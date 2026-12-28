@@ -1,12 +1,12 @@
 From 19acd7549949ea82c435e72ccda884295f452eae Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:56:02 +0800
 Subject: [PATCH] arm64: dts: qcom: sm8250: mark CPU-DDR interconnect votes
  active-only
 
 Tag CPU-to-DDR interconnect paths with QCOM_ICC_TAG_ACTIVE_ONLY so CPU bandwidth votes are dropped during s2idle/CXSD deep sleep.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  arch/arm64/boot/dts/qcom/sm8250.dtsi | 25 +++++++++++++++++--------
  1 file changed, 17 insertions(+), 8 deletions(-)

@@ -1,10 +1,13 @@
 From e36128907eb846015c06da040381d2264f28688a Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Mon, 28 Dec 2026 00:02:17 +0800
 Subject: [PATCH] media: iris: adapt Gen1 drain, P010 and encoder contracts for
  SM8250
 
-Based on Nioctris, legion-y700-g1-linux, patch 0105 (SM8250 Gen1 VA-API).
+Adapt Nioctris's SM8250 Gen1 VA-API patch 0105 for this Iris tree,
+including local changes to controls and Gen1 command handling.
+
+Link: https://github.com/Nioctris/legion-y700-g1-linux/blob/main/kernel/patches/0105-media-iris-sm8250-gen1-va-api.patch
 ---
  drivers/media/platform/qcom/iris/iris_ctrls.c |  58 +++++++-
  drivers/media/platform/qcom/iris/iris_ctrls.h |   1 +

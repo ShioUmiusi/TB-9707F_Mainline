@@ -1,12 +1,12 @@
 From 3e83a5a001f5495e656e92c75ea7111d346de4f5 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:19:30 +0800
 Subject: [PATCH] ASoC: qcom: qdsp6: harden APR/Q6/LPASS lifecycle, ADSP
  readiness, and prepare rollback
 
 Add bounded Q6 APR wait helpers (q6wait.h), abort in-flight waits on APR/ADSP teardown, retry q6core readiness and check ADSP ready before version queries, roll back q6asm-dai prepare on failure, and align LPASS macro/LPI pinctrl lifecycle across ADSP restarts.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/base/power/clock_ops.c                |  82 ++++--
  .../pinctrl/qcom/pinctrl-sm8250-lpass-lpi.c   |   2 +-

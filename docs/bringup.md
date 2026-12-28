@@ -4,7 +4,7 @@ Architectural constraints and root causes behind the patch series in `patches/` 
 
 ## 1. Native ABL handoff (`0003`)
 
-ABL loads the mainline base DTB from Android boot v2 and applies the matching DTBO entry. The board DT exports `&soc` and leaves memory for firmware. Keep model, compatible and board identity consistent. The single-entry overlay carries board ID `0x10008 0` and adds `/soc/lenovo,abl-dtbo-applied`. Tested on the 8 GB model. Use both images from one build.
+The native ABL FDT handoff follows [Nioctris’s boot design](https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md). ABL loads the mainline base DTB from Android boot v2 and applies the matching DTBO entry. The board DT exports `&soc` and leaves memory for firmware. Keep model, compatible and board identity consistent. The single-entry overlay carries board ID `0x10008 0` and adds `/soc/lenovo,abl-dtbo-applied`. Tested on the 8 GB model. Use both images from one build.
 
 ## 2. Bonded Dual-DSI C-PHY Display (`0005`–`0014`, `0028`, `0037`–`0039`, `0055`)
 

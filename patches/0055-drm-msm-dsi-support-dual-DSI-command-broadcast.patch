@@ -1,11 +1,11 @@
 From fe4f30e62bff2a0b632275bc8079c388b9317959 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:56:02 +0800
 Subject: [PATCH] drm/msm/dsi: support dual-DSI command broadcast
 
 Add dual-DSI command broadcast support on bonded DSI0/DSI1 controllers so panel DCS initialization and brightness/sleep commands reach both links atomically.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/msm/dsi/dsi.h                 |   3 +
  drivers/gpu/drm/msm/dsi/dsi_host.c            | 118 +++++++++++++++++-

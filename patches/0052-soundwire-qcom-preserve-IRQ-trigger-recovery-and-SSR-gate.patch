@@ -1,12 +1,12 @@
 From d117bc2f4fd3568253530291d0db8ce651b02358 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:19:30 +0800
 Subject: [PATCH] soundwire: qcom: preserve DT IRQ trigger type, propagate
  recovery errors, and gate SSR
 
 Use irq_get_trigger_type() with IRQF_ONESHOT to avoid hwirq trigger type mismatch on rebind, propagate recovery/resume failures instead of swallowing them, and gate SoundWire operations during ADSP SSR teardown.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/soundwire/qcom.c | 336 ++++++++++++++++++++++++++++++---------
  1 file changed, 265 insertions(+), 71 deletions(-)

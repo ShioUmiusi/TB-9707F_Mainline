@@ -1,12 +1,12 @@
 From 7fa1a1f1a996500c301af5d259db9d7c02ab0c75 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:19:28 +0800
 Subject: [PATCH] ASoC: qcom: qdsp6: q6afe-dai: vote LPASS MACRO/DCODEC and fix
  shutdown order
 
 Vote LPASS MACRO and DCODEC clocks on SM8250 AFE DAI startup, stop the AFE port before disabling IBIT clock on shutdown, and unvote MACRO/DCODEC only after both port stop and clock disable complete.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/qcom/qdsp6/q6afe-dai.c | 86 +++++++++++++++++++++++++++-----
  1 file changed, 74 insertions(+), 12 deletions(-)

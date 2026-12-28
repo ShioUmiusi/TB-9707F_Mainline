@@ -1,5 +1,5 @@
 From 6083f91e80b7cabb3fe12c66196dfcffde7bc902 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sun, 13 Dec 2026 09:11:02 +0800
 Subject: [PATCH] ASoC: qcom: q6routing: handle S24_3LE in routing_hw_params()
 
@@ -18,7 +18,7 @@ Handle SNDRV_PCM_FORMAT_S24_3LE alongside SNDRV_PCM_FORMAT_S24_LE
 by setting session->bits_per_sample = 24.
 
 Fixes: e3a33673e845 ("ASoC: qdsp6: q6routing: Add q6routing driver")
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/qcom/qdsp6/q6routing.c | 1 +
  1 file changed, 1 insertion(+)

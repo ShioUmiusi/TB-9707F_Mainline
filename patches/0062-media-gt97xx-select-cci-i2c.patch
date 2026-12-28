@@ -1,4 +1,4 @@
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 26 Dec 2026 12:41:58 +0800
 Subject: [PATCH] media: i2c: select V4L2_CCI_I2C for GT97xx
 

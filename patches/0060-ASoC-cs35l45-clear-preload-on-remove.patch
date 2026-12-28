@@ -1,4 +1,4 @@
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 26 Dec 2026 12:41:57 +0800
 Subject: [PATCH] ASoC: cs35l45: clear preload state before component removal
 

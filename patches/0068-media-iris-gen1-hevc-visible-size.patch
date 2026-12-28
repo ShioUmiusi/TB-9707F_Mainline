@@ -1,5 +1,5 @@
 From d95f47147378c9cd64d1cdea51f7cc8ac196d602 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Mon, 28 Dec 2026 00:23:03 +0800
 Subject: [PATCH] media: iris: use visible Gen1 HEVC input dimensions to avoid
  scaling padding

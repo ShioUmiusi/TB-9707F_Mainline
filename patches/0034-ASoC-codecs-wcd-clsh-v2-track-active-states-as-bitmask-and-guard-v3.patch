@@ -1,5 +1,5 @@
 From 25a8f81698e1c487b85537390f0fc85b9e209d0c Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 11 Dec 2026 07:06:58 +0800
 Subject: [PATCH] ASoC: codecs: wcd-clsh-v2: track active states as bitmask and
  guard v3 transitions
@@ -27,7 +27,7 @@ IDLE transitions.
 
 Fixes: cc2e324d39b2 ("ASoC: wcd9335: add CLASS-H Controller support")
 Fixes: 19c5d1f6a0c3 ("ASoC: codecs: wcd-clsh: add new version support")
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/codecs/wcd-clsh-v2.c | 16 ++++++++++++----
  1 file changed, 12 insertions(+), 4 deletions(-)

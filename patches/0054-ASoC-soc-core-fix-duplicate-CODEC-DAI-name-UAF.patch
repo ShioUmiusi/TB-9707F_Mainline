@@ -1,16 +1,16 @@
-From d182fac09f4ffb07ffccbf1999e09210430b2ece Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
-Date: Fri, 25 Dec 2026 00:19:31 +0800
-Subject: [PATCH] ASoC: soc-core: fix duplicate CODEC DAI name UAF (backport
- 33a130f6ed8c)
+From 33a130f6ed8c75ed59b12889a417a57fb80d0abf Mon Sep 17 00:00:00 2001
+From: Tyler Baker <tyler.baker@oss.qualcomm.com>
+Date: Fri, 6 Nov 2026 00:43:32 -0500
+Subject: [PATCH] ASoC: soc-core: copy the DAI link names into the card
 
-Backport upstream commit 33a130f6ed8c to prevent use-after-free when re-registering components with duplicate CODEC DAI names across sound card rebind.
+Backport Linux commit 33a130f6ed8c75ed59b12889a417a57fb80d0abf.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Fixes: e894efef9ac7 ("ASoC: core: add support to card rebind")
+Fixes: 900dedd7e47c ("ASoC: Introduce snd_soc_of_get_dai_link_cpus")
+Signed-off-by: Tyler Baker <tyler.baker@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261106054333.2748248-2-tyler.baker@oss.qualcomm.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
 ---
- sound/soc/soc-core.c | 16 ++++++++++++++++
- 1 file changed, 16 insertions(+)
-
 diff --git a/sound/soc/soc-core.c b/sound/soc/soc-core.c
 index b9c70268d..2ba53102a 100644
 --- a/sound/soc/soc-core.c

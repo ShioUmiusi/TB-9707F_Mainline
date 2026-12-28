@@ -1,10 +1,10 @@
-From: Jiekai He <i@seaslug.moe>
-Date: Sun, 27 Dec 2026 23:48:15 +0800
-Subject: [PATCH] drm/msm: add the A650 BCM table for GMU DDR votes
+From: Nioctris <nioctris@gmail.com>
+Subject: [PATCH] drm/msm/a6xx: add BCM list for A650 so the GMU votes DDR bandwidth
 
-Use SH0, MC0 and ACV for A650 with the board OPP bandwidth table.
-Based on Nioctris, legion-y700-g1-linux, patch 0107.
+Use the A650 BCM list from Nioctris, patch 0107.
+Link: https://github.com/Nioctris/legion-y700-g1-linux/blob/main/kernel/patches/0107-drm-msm-a6xx-a650-DDR-bandwidth-votes.patch
 
+Signed-off-by: Nioctris <nioctris@gmail.com>
 ---
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
 index 90a0c7ffb..c4761e95c 100644

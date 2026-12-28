@@ -1,14 +1,18 @@
-From e89fddb6558efb499ecd795fb354864a5012da14 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
-Date: Sat, 26 Dec 2026 12:41:58 +0800
+From ad767897c007a980b91c9c36a1aafe9a66ddba35 Mon Sep 17 00:00:00 2001
+From: Ramon Jesus Miranda <ramonjesusmiranda@gmail.com>
+Date: Fri, 11 Dec 2026 14:57:53 +0000
 Subject: [PATCH] firmware: qcom: scm: Keep VMIDs >= 32 in
  qcom_scm_assign_mem()
 
-Backport ad767897c007a980b91c9c36a1afe9a66ddba35; preserve high VMIDs on reassignment.
----
- drivers/firmware/qcom/qcom_scm.c | 6 +++---
- 1 file changed, 3 insertions(+), 3 deletions(-)
+Backport Linux commit ad767897c007a980b91c9c36a1aafe9a66ddba35.
 
+Found and fixed with the help of an AI coding assistant (Claude).
+Fixes: 968a26a07f75 ("firmware: qcom_scm: Use fixed width src vm bitmap")
+Signed-off-by: Ramon Jesus Miranda <ramonjesusmiranda@gmail.com>
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://patch.msgid.link/20261211145753.4046323-1-ramonjesusmiranda@gmail.com
+Signed-off-by: Bjorn Andersson <andersson@kernel.org>
+---
 diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
 index 3eaa4c9cc..3869b82b1 100644
 --- a/drivers/firmware/qcom/qcom_scm.c

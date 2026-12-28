@@ -1,12 +1,12 @@
 From a69674c3c6d55ae9614e243b296627727fc06456 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:19:27 +0800
 Subject: [PATCH] ASoC: qcom: qdsp6: q6afe: handle LPASS vote/devote basic rsp
  and guard NULL
 
 Handle APR_BASIC_RSP_RESULT for both LPASS vote and devote commands in q6afe (waiting synchronously on DEVOTE via afe_apr_send_pkt), guard NULL drvdata during ADSP SSR unbind, and defer q6afe_probe() until ADSP is ready.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/qcom/qdsp6/q6afe.c | 28 +++++++++++++++++++++++++---
  1 file changed, 25 insertions(+), 3 deletions(-)

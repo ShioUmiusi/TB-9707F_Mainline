@@ -1,5 +1,5 @@
 From a0b4b7adac288556899902e51c43216aa1d64b4a Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Mon, 28 Dec 2026 01:06:43 +0800
 Subject: [PATCH] media: iris: record LAST on error and complete pending drain
 

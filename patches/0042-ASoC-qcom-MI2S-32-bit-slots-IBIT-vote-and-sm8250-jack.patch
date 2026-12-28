@@ -1,12 +1,12 @@
 From 8f2cf213d7bcfbaca8f9643d7334fbe3a6fad62c Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:19:27 +0800
 Subject: [PATCH] ASoC: qcom: SM8250 MI2S 32-bit slots, IBIT clock vote, jack
  gen & fmt check
 
 Configure SM8250 PRI_MI2S TDM 32-bit slots and IBIT clock vote, wire WCD938x jack detection with a generation counter against concurrent SSR teardown, and validate startup format/rates against ADSP constraints.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/qcom/common.c          |   8 ++
  sound/soc/qcom/qdsp6/q6afe-dai.c |  77 ++++++++++++++++++-

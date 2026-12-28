@@ -1,12 +1,12 @@
 From 0a1599bcee3b1c96bab45b520e98d5f5fe0c823a Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:56:03 +0800
 Subject: [PATCH] misc: fastrpc: harden PD lifecycle, static PD ownership, and
  freezable invoke wait
 
 Mark userspace FastRPC invoke waits freezable for s2idle suspend, harden PD completion/static-PD ownership and PDR recovery across DSP restarts.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/misc/fastrpc.c | 492 ++++++++++++++++++++++-------------------
  1 file changed, 265 insertions(+), 227 deletions(-)

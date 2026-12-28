@@ -1,5 +1,5 @@
 From 82dbd09a4910f3e27969adccd2e24f85fd21eb03 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Thu, 10 Dec 2026 22:21:42 +0800
 Subject: [PATCH 1/2] drm/msm/dsi/phy: 7nm: configure slave PHY clock dividers
  before PLL start
@@ -28,7 +28,7 @@ After this change, both cold boot and suspend/resume converge cleanly to:
   dsi1_phy: CMN_CLK_CFG0 = 0x11, CMN_CLK_CFG1 = 0x37
 
 Fixes: 1ef7c99d145c ("drm/msm/dsi: add support for 7nm DSI PHY/PLL")
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c | 20 +++++++++++++++++---
  1 file changed, 17 insertions(+), 3 deletions(-)

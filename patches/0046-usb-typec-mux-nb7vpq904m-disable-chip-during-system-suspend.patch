@@ -1,5 +1,5 @@
 From 146115a02908928469b67133493fd872d4ce3fc3 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Mon, 14 Dec 2026 06:05:04 +0800
 Subject: [PATCH] usb: typec: nb7vpq904m: disable chip during system suspend
 
@@ -19,7 +19,7 @@ Verified on Lenovo Legion Y700 (TB-9707F, SM8250): SuperSpeed hub port
 cleanly reports NoDevice across s2idle and automatically re-enumerates
 at SuperSpeed on resume with 0x00..0x09 registers intact.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/usb/typec/mux/nb7vpq904m.c | 30 ++++++++++++++++++++++++++++++
  1 file changed, 30 insertions(+)

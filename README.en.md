@@ -117,6 +117,9 @@ fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot
 
 ## Acknowledgements
 
+- [Nioctris](https://github.com/Nioctris) — [native ABL FDT handoff with a matching DTBO](https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md), A650 BCM table (0107 → 0063), and Iris Gen1 work (0105 → 0067).
+- Ramon Jesus Miranda — SCM VMID (0070, ad767897c007)
+
 - [CirrusLogic/linux-drivers](https://github.com/CirrusLogic/linux-drivers) (`2edc3abcd`): CS35L45 Halo DSP driver port basis (`0049`)
 - [sm8250-xiaomi-elish-common.dtsi](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi): board parameter reference
 - [armada-os](https://github.com/armada-os/armada): NT36523 touch driver (`0017`) adapted from its TB321FU tree
@@ -125,7 +128,7 @@ fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot
 - Val Packett `<val@packett.cool>`: `0027` (`q6afe` clock vote response type fix, CVE-2026-142824)
 - Neil Armstrong: prior art for `0026` (`nb7vpq904m` `typec-mux` registration)
 - Vladislav / `linux-usb` `qcom-pmic-typec` `[PATCH v2]` (2026-12-12): prior art for `EXIT_SNK_BASED_ON_CC`, Hard Reset frame type, and RX restart in `0047`/`0048`
-- Upstream Linux `ASoC: soc-core` (commit `33a130f6ed8c`): backport in `0054` for duplicate CODEC DAI name UAF
+- Tyler Baker — `ASoC: soc-core` (commit `33a130f6ed8c`): backport in `0054` for duplicate CODEC DAI name UAF
 - `qcom_smbx` SMB5 series (`[PATCH v4 2/2]`): basis for `0019`; Awinic vendor driver: port source for `0018`; upstream `pmi8998` charger driver: basis for `0016`
 
 ## License

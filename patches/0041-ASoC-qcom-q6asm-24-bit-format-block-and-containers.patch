@@ -1,5 +1,5 @@
 From 4a3d8ad9069b35c6954676d4240ed2be3c256699 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sun, 13 Dec 2026 14:36:25 +0800
 Subject: [PATCH] ASoC: qcom: q6asm: send V3 PCM format block and support
  24/32-bit containers
@@ -11,7 +11,7 @@ in 32-bit container) play cleanly through ADSP ASM.
 
 Verified on Lenovo Legion Y700 (TB-9707F, SM8250).
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/qcom/qdsp6/q6asm-dai.c | 40 ++++++++++++++++++++++++++++----
  sound/soc/qcom/qdsp6/q6asm.c     |  8 ++++---

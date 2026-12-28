@@ -117,6 +117,9 @@ fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot
 
 ## 致谢
 
+- [Nioctris](https://github.com/Nioctris) — [原生 ABL FDT 交接与配套 DTBO 方案](https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md)、A650 BCM 表（0107 → 0063）及 Iris Gen1 适配基础（0105 → 0067）。
+- Ramon Jesus Miranda — SCM VMID (0070, ad767897c007)
+
 - [CirrusLogic/linux-drivers](https://github.com/CirrusLogic/linux-drivers)（`2edc3abcd`）：CS35L45 Halo DSP 驱动移植基础（`0049`）
 - [sm8250-xiaomi-elish-common.dtsi](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/arm64/boot/dts/qcom/sm8250-xiaomi-elish-common.dtsi)：板级参数对照
 - [armada-os](https://github.com/armada-os/armada)：NT36523 触摸驱动（`0017`）源自其 TB321FU 树并做主线适配
@@ -125,7 +128,7 @@ fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot
 - Val Packett `<val@packett.cool>`：`0027`（`q6afe` 时钟投票响应类型修复，CVE-2026-142824）
 - Neil Armstrong：`0026`（`nb7vpq904m` `typec-mux` 注册对照）
 - Vladislav / `linux-usb` `qcom-pmic-typec` `[PATCH v2]`（2026-12-12）：`0047`/`0048` 中 `EXIT_SNK_BASED_ON_CC`、Hard Reset 帧类型与 RX 复位对照
-- 上游 Linux `ASoC: soc-core`（commit `33a130f6ed8c`）：`0054` 重复 CODEC DAI 名称 UAF 回移
+- Tyler Baker — `ASoC: soc-core`（commit `33a130f6ed8c`）：`0054` 重复 CODEC DAI 名称 UAF 回移
 - Zhi Mao `<zhi.mao@mediatek.com>`（MediaTek，`media: i2c: Add GT97xx VCM driver` v2）：`0058` GT97xx 对焦马达驱动来源
 - `qcom_smbx` SMB5 系列（`[PATCH v4 2/2]`）：`0019` 基础；Awinic 原厂驱动：`0018` 移植来源；上游 `pmi8998` 充电驱动：`0016` 基础
 

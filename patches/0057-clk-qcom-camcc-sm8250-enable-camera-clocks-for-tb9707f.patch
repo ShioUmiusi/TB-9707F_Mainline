@@ -1,12 +1,12 @@
 From 95219ea8937bbad434f1df64ed3230e3ce915148 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:56:02 +0800
 Subject: [PATCH] clk: qcom: camcc-sm8250: adjust camera clock support for
  TB-9707F sensors
 
 Update SM8250 camera clock controller tables and clock ops required by the rear OV13B10 and front S5K4H7 camera sensors on Lenovo TB-9707F.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/clk/qcom/camcc-sm8250.c | 42 ++++++++++++++++-----------------
  1 file changed, 21 insertions(+), 21 deletions(-)

@@ -1,4 +1,4 @@
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 26 Dec 2026 12:43:51 +0800
 Subject: [PATCH] misc: fastrpc: pair the fixed ADSP heap with SM8250 remoteproc lifetime
 

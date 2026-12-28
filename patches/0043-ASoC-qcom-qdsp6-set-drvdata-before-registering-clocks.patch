@@ -1,5 +1,5 @@
 From e52867c8f0e26df6366117c60d26f96f6761adfd Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sun, 13 Dec 2026 15:43:13 +0800
 Subject: [PATCH] ASoC: qcom: qdsp6: set drvdata before registering clocks in
  q6dsp_clock_dev_probe()
@@ -14,7 +14,7 @@ Set drvdata before registering clocks.
 
 Verified on Lenovo Legion Y700 (TB-9707F, SM8250) in #22/#23.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/qcom/qdsp6/q6dsp-lpass-clocks.c | 9 ++-------
  1 file changed, 2 insertions(+), 7 deletions(-)

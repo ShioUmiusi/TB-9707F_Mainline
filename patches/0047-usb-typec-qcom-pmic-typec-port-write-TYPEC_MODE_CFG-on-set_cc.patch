@@ -1,5 +1,5 @@
 From 621f4355bdeb286ed4c6691536e00892ee828da0 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Mon, 14 Dec 2026 06:05:04 +0800
 Subject: [PATCH] usb: typec: qcom-pmic-typec: write TYPEC_MODE_CFG and hold
  CCOUT on set_cc
@@ -22,7 +22,7 @@ during Hard Reset is not mistaken for a physical detach.
 Verified on TB-9707F (SM8250) with USB-C HDMI/100W PD dock (KZWN01HR)
 and Legion G3 gamepad PD passthrough.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  .../typec/tcpm/qcom/qcom_pmic_typec_port.c    | 75 +++++++++++++++++--
  1 file changed, 70 insertions(+), 5 deletions(-)

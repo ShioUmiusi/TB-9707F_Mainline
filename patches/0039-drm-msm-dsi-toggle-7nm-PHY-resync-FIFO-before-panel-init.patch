@@ -1,5 +1,5 @@
 From 6b7608ec7ce75870c54d33923a1be65bbcca4684 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sun, 13 Dec 2026 14:36:24 +0800
 Subject: [PATCH] drm/msm/dsi: toggle 7nm PHY resync FIFO before panel init
 
@@ -10,7 +10,7 @@ in C-PHY mode.
 
 Verified on Lenovo Legion Y700 (TB-9707F, SM8250).
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/gpu/drm/msm/dsi/dsi.h             |  1 +
  drivers/gpu/drm/msm/dsi/dsi_manager.c     | 15 ++++++++++++---

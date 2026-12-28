@@ -1,12 +1,12 @@
 From c2e1bde726d2408b13ded43477c72ac3854fb1cc Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:56:01 +0800
 Subject: [PATCH] ASoC: codecs: wcd938x: symmetric reset pulse, MBHC deinit
  lock, and CLSH guard
 
 Pulse wcd938x_reset() symmetrically on probe and unbind and assert reset on remove to prevent SoundWire port collisions across ADSP SSR, hold the MBHC lock during wcd_mbhc_deinit(), and make wcd_clsh_ctrl_set_state() idempotent on repeated PRE_DAC/POST_PA transitions.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/codecs/wcd-clsh-v2.c | 11 +++++++----
  sound/soc/codecs/wcd-mbhc-v2.c |  9 +++++++--

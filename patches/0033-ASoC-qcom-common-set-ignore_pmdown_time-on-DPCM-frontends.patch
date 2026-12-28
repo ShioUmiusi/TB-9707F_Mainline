@@ -1,5 +1,5 @@
 From 686446af4e1d068e7c94f77cc21aa412ecc1a6d8 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sun, 13 Dec 2026 09:13:15 +0800
 Subject: [PATCH] ASoC: qcom: common: set ignore_pmdown_time on DPCM frontends
 
@@ -20,7 +20,7 @@ Move link->ignore_pmdown_time = 1 into the shared DPCM block
 SoundWire/AFE teardown.
 
 Fixes: c149982c0176 ("ASoC: qcom: common: Parse common bindings for QCOM sound cards")
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/qcom/common.c | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)

@@ -1,5 +1,5 @@
 From f7970738f07293487d6e16f96d3f351cefa8536e Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sun, 13 Dec 2026 10:47:29 +0800
 Subject: [PATCH] media: iris: defer CAPTURE buffers in iris_vdec_qbuf() until
  streaming
@@ -24,7 +24,7 @@ iris_vdec_qbuf() whenever inst->state != IRIS_INST_STREAMING so they are
 submitted together with BUF_DPB once OUTPUT starts streaming.
 
 Fixes: 17f2a485ca67 ("media: iris: implement vb2 ops for buf_queue and firmware response")
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/media/platform/qcom/iris/iris_vdec.c | 3 ++-
  1 file changed, 2 insertions(+), 1 deletion(-)

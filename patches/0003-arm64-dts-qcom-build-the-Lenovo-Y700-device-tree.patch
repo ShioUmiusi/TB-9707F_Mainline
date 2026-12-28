@@ -3,7 +3,10 @@ Date: Sat, 7 Nov 2026 05:29:32 +0800
 Subject: [PATCH] arm64: dts: qcom: build the Lenovo Y700 device tree
 
 Build the board DTB with symbols so ABL can resolve the SoC target
-in the matching board overlay.
+in the matching board overlay. The native ABL FDT handoff follows
+Nioctris's TB-9707F boot design.
+
+Link: https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md
 
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---

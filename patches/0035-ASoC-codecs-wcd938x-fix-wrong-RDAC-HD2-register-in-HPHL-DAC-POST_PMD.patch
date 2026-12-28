@@ -1,5 +1,5 @@
 From da395ced3fdb3ca6e5fdc316b584ca49633acb2e Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 11 Dec 2026 07:06:58 +0800
 Subject: [PATCH] ASoC: codecs: wcd938x: fix wrong RDAC HD2 register in HPHL
  DAC POST_PMD
@@ -15,7 +15,7 @@ Write WCD938X_HPH_NEW_INT_RDAC_HD2_CTL_L in HPHL POST_PMD to match
 POST_PMU and wcd937x/wcd939x.
 
 Fixes: 8da9db0cd669 ("ASoC: codecs: wcd938x: add playback dapm widgets")
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  sound/soc/codecs/wcd938x.c | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)

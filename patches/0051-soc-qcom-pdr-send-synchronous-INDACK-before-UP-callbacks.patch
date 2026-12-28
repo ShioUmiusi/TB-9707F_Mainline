@@ -1,11 +1,11 @@
 From 9c63dd5cd5dad5cd97503f02fe59b76d8c24dcd4 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Fri, 25 Dec 2026 00:19:30 +0800
 Subject: [PATCH] soc: qcom: pdr: send synchronous INDACK before UP callbacks
 
 Wait for SERVREG_SERVICE_STATE_UP INDACK completion via qmi_txn_wait() before invoking client UP callbacks so downstream APR/Q6 services do not race with servreg state transitions, while preserving callback-before-INDACK ordering on DOWN.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/soc/qcom/pdr_interface.c | 46 ++++++++++++++++++++++++--------
  1 file changed, 35 insertions(+), 11 deletions(-)

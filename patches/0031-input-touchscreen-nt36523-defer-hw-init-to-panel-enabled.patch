@@ -1,5 +1,5 @@
 From 2fa510b425678b8bcf0b35240d11cb350908a4e7 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sun, 13 Dec 2026 07:06:38 +0800
 Subject: [PATCH] input: touchscreen: nt36523: defer HW init to DRM
  panel_enabled
@@ -24,7 +24,7 @@ Verified on Lenovo TB-9707F (#19, nt36523_ts.ko md5
 nvt_ts_resume strictly after DSI_DBG_ST[1] (+1.53 ms / +1.29 ms) with
 single-shot firmware download and zero NVT-ts-spi errors.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/input/touchscreen/nt36523/nt36xxx.c | 114 ++++++++++++--------
  drivers/input/touchscreen/nt36523/nt36xxx.h |   1 +

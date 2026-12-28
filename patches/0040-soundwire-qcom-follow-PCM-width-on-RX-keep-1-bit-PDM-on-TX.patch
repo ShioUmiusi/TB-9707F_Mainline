@@ -1,5 +1,5 @@
 From f0d1ffd349a29c3badaefa4b00fc0548a04ed896 Mon Sep 17 00:00:00 2001
-From: Jiekai He <i@seaslug.moe>
+From: ShioUmiusi <i@seaslug.moe>
 Date: Sun, 13 Dec 2026 14:36:24 +0800
 Subject: [PATCH] soundwire: qcom: follow PCM sample width on RX and keep 1-bit
  PDM on TX
@@ -12,7 +12,7 @@ SWR_INVALID_PARAM guard on capture/TX streams (swr2 WCD9385 AMIC PDM).
 Verified on Lenovo Legion Y700 (TB-9707F, SM8250) across 48/96 kHz
 24-bit headphone playback and dual-mic 8/48 kHz capture.
 
-Signed-off-by: Jiekai He <i@seaslug.moe>
+Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/soundwire/Kconfig      |  1 +
  drivers/soundwire/qcom.c       | 36 +++++++++++++++++++++++++++-------
