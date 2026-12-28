@@ -10,7 +10,7 @@ Board-level hardware facts for the Lenovo Legion Y700 Gen 1 (`TB-9707F`), verifi
 | RAM | 8 GiB across three memory banks (`0x80000000+0x3bb00000`, `0xc0000000+0xc0000000`, `0x180000000+0x100000000`) |
 | Primary Storage | UFS (`&ufs_mem_hc`) |
 | Removable Storage | microSD (`&sdhc_2`, 4-bit, card-detect `tlmm` GPIO 77 active-low) |
-| Bootloader | Qualcomm ABL (UEFI) applies the matching DTBO and supplies memory banks to the mainline DTB. Only the 8 GB layout above has been tested. |
+| Bootloader | Qualcomm ABL (UEFI) applies the matching DTBO and supplies memory banks to the mainline DTB. The banks above describe the local 8 GB unit. See [12 GB boot evidence](bringup.md) for the independent device. |
 
 ## Display & Touch (TDDI)
 

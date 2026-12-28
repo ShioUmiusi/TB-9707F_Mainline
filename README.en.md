@@ -91,14 +91,17 @@ cd ..
 
 ### Boot & firmware requirements
 
-- **Native ABL**: Use the paired base DTB and overlay. ABL supplies memory. Tested on 8 GB only. Other board IDs and 12 GB remain unverified.
+- **Native ABL**: Use the paired base DTB and overlay. ABL supplies memory. Local 8 GB boot and [independent 12 GB boot](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1#issuecomment-8156321117) confirmed. The latter used b723c93 (70 patches), paired images and `0x10008 0`, with Halo DSP Protection and stereo verified using 38268d2 UCM. RAM size does not establish board ID.
 - **Proprietary firmware**: Display, touch, audio, video decode, Bluetooth, and USB/Type-C drivers are built-in (`=y`). Extract the following firmware from your own stock partitions and include them in the initramfs (no proprietary firmware is distributed in this repository):
-  `adsp.mbn`, `slpi.mbn`, `cdsp.mbn`, `novatek/nt36523.bin`, `qca/htbtfw20.tlv`, `qca/htnv20.bin`.
+  `qcom/sm8250/adsp.mbn`, `qcom/sm8250/slpi.mbn`, `qcom/sm8250/cdsp.mbn`, `qcom/sm8250/venus.mbn`, `qcom/sm8250/a650_zap.mbn`, `novatek/nt36523.bin`, `qca/htbtfw20.tlv`, `qca/htnv20.bin`.
 - **Speakers**: Keep the two stock `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` pairs in their original order under `/lib/firmware/cirrus/`, together with the device-specific `tb9707f-speakers.bin` calibration file.
+- **[Deployment checks](docs/deployment.md)**: ZUI 15.0.361 OTA supplies split SLPI files in modem.img. For ZUI 13, extract `slpi.mbn` from the root of the stock ZUI 13.0.586 QPST ZIP to `/lib/firmware/qcom/sm8250/slpi.mbn`. Active scene switching uses six optional stock `spk{1,2}_fast_switch_{music,voicecall,ringtone}.txt` files under `/lib/firmware/cirrus/`.
+- Before first UCM or DSP Boot, with audio stopped and persist unmounted, run `sudo python3 scripts/factory-speakers.py`. It reads local persist independently of Bluetooth. Stop audio setup on failure. Never share calibration or redistribute proprietary firmware.
+- After independently confirming board ID, run `python3 scripts/dtbo-template.py stock/dtbo.img dtbo-template.img` to select a single entry for packing only.
 
 ### Pack and flash
 
-Use matching boot v2 and single-entry DTBO templates from this device and a fresh output directory. Flash both images before rebooting.
+Use matching boot v2 and single-entry DTBO templates from this device and an output directory that must not exist. Flash both images before rebooting.
 
 ```sh
 scripts/pack-boot.sh boot-template.img dtbo-template.img \

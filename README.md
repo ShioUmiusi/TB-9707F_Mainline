@@ -91,10 +91,13 @@ cd ..
 
 ### 固件与 initramfs 前提
 
-- **原生 ABL**：主 DTB 与覆盖层配套使用，内存由 ABL 填入。仅验证 8 GB 机型，其他板号与 12 GB 待验。
+- **原生 ABL**：主 DTB 与覆盖层配套使用，内存由 ABL 填入。本机 8 GB 已验证。[独立 12 GB 验收](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1#issuecomment-8156321117) 使用 b723c93 的 70 个补丁及配对镜像正常启动，配合 38268d2 UCM 验证了 Halo DSP 保护模式和双声道。该机使用 `0x10008 0`，不能按内存容量推断板号。
 - **原厂固件**：显示、触摸、音频、视频硬解、蓝牙与 USB/Type-C 驱动已内建（`=y`）；需从本机原厂分区提取以下固件放入 initramfs（本仓库不分发任何专有固件）：
-  `adsp.mbn`、`slpi.mbn`、`cdsp.mbn`、`novatek/nt36523.bin`、`qca/htbtfw20.tlv`、`qca/htnv20.bin`。
+  `qcom/sm8250/adsp.mbn`、`qcom/sm8250/slpi.mbn`、`qcom/sm8250/cdsp.mbn`、`qcom/sm8250/venus.mbn`、`qcom/sm8250/a650_zap.mbn`、`novatek/nt36523.bin`、`qca/htbtfw20.tlv`、`qca/htnv20.bin`。
 - **扬声器**：在 `/lib/firmware/cirrus/` 保留原厂两套 `spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}` 的对应关系，以及本机校准文件 `tb9707f-speakers.bin`。
+- **首次部署**：见[部署与复核](docs/deployment.md)。ZUI 15.0.361 OTA 的 SLPI 来自 modem.img 内 image/slpi.mdt 及其分段。若使用 ZUI 13.0.586 QPST，可从包根目录提取 `slpi.mbn` 到 `/lib/firmware/qcom/sm8250/slpi.mbn`。主动切换场景时按需从原厂复制六份 `spk{1,2}_fast_switch_{music,voicecall,ringtone}.txt` 到 `/lib/firmware/cirrus/`。
+- 首次 UCM 或 DSP Boot 前，在音频尚未启动且 persist 未挂载时运行 `sudo python3 scripts/factory-speakers.py`，只读本机 persist，失败须停止音频初始化。无需等待蓝牙。禁止跨机复制校准或分发专有固件。
+- 独立确认本机板号后，用 `python3 scripts/dtbo-template.py stock/dtbo.img dtbo-template.img` 从原厂多项表提取单项模板。模板仅供打包。
 
 ### 打包与刷写
 

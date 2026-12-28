@@ -1,10 +1,12 @@
 # Technical Bring-up Notes — TB-9707F (SM8250-AC)
 
-Architectural constraints and root causes behind the patch series in `patches/` (`0001`–`0061`).
+Architectural constraints and root causes behind the patch series in `patches/` (`0001`–`0070`).
 
 ## 1. Native ABL handoff (`0003`)
 
-The native ABL FDT handoff follows [Nioctris’s boot design](https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md). ABL loads the mainline base DTB from Android boot v2 and applies the matching DTBO entry. The board DT exports `&soc` and leaves memory for firmware. Keep model, compatible and board identity consistent. The single-entry overlay carries board ID `0x10008 0` and adds `/soc/lenovo,abl-dtbo-applied`. Tested on the 8 GB model. Use both images from one build.
+The native ABL FDT handoff follows [Nioctris’s boot design](https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md). ABL loads the mainline base DTB from Android boot v2 and applies the matching DTBO entry. The board DT exports `&soc` and leaves memory for firmware. Keep model, compatible and board identity consistent. The single-entry overlay carries board ID `0x10008 0` and adds `/soc/lenovo,abl-dtbo-applied`. Local 8 GB validation was followed by an [independent 12 GB boot](https://github.com/ShioUmiusi/TB-9707F_Mainline/issues/1#issuecomment-8156321117) using b723c93 (70 patches) with the same overlay ID. Do not select a board by RAM size. Use both images from one build.
+
+The same 12 GB report confirmed Halo DSP Protection and stereo on Arch with manually applied 38268d2 UCM at 24-bit/48 kHz. Automatic rotation and the new provisioning tools were outside that test. See [deployment checks](deployment.md) for template selection, calibration, firmware and the physical orientation retest.
 
 ## 2. Bonded Dual-DSI C-PHY Display (`0005`–`0014`, `0028`, `0037`–`0039`, `0055`)
 
