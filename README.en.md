@@ -33,22 +33,29 @@ Features are listed as working only after verification on hardware:
 | Touch & stylus (NT36523 TDDI) | Works | Deferred `.panel_enabled` init via DRM `panel_follower` |
 | GPU (Adreno 650 / Turnip) | Works | ACD / DDR / GMU (305–670 MHz) |
 | Video decode (`qcom-iris` V4L2) | Works | H.264 4K60 verified (`qcom-venus` disabled) |
-| Audio (2× CS35L45 speakers, WCD9385 3.5 mm jack, dual-mic) | Works | Protected speakers at 24-bit / 48 kHz. Direct 96 kHz speaker playback bypasses protection. Protected 96 kHz can time out on PAUSE. Headphones at 24-bit 48 / 96 kHz, full-duplex, jack hotplug, and `s2idle`/ADSP SSR recovery |
+| Audio (2× CS35L45 speakers, WCD9385 3.5 mm jack, dual-mic) | Works | Protected 24-bit / 48 kHz speaker playback, full-duplex audio, jack hotplug and recovery after suspend or ADSP restart. |
 | USB-C / USB 3.0 (device/host, orientation, suspend) | Works | NB7VPQ904M EQ and system sleep PM |
 | USB-C video output (DP Alt Mode / HDMI docks) | Works | 2-lane HBR2 + USB 3.0 concurrent (Pin Assignment D, 1080p@120Hz) |
 | USB-PD passthrough (`PR_SWAP`, `sink + host`) | Works | Verified with 100W PD HDMI dock (12V) and gamepad PD passthrough |
-| Haptics (2× AW8697), Game Mode slide switch | Works | — |
+| Haptics (2× AW8697), Game Mode slide switch | Works | Physical vibration confirmed on Armada. |
 | Wi-Fi (QCA6391 / `ath11k`), Bluetooth (`hci_qca`) | Works | — |
 | Sensors (SLPI / FastRPC), 7 board thermal zones, fuel gauge, UFS, microSD | Works | — |
 | System suspend (`s2idle`) | Works | RTC and power-key resume with automatic USB / touch / Wi-Fi recovery |
-| Cameras (rear OV13B10 + GT9768, front S5K4H7) | Works | Front/rear preview and 4-way rotation verified (with `rootfs-ubuntu` GNOME Snapshot patch) |
+| Cameras (rear OV13B10 + GT9768, front S5K4H7) | Works | Front and rear preview, rear autofocus and four-way rotation tested. Rotation in GNOME Snapshot uses the Ubuntu integration patch. |
 | Charge pump (SMB1396) | Not supported | Work in progress |
+
+Games and G3 controller input have been tested on Armada. Compatibility varies by title and runtime. Advanced ISP processing is tracked in libcamera.
 
 ## Known Issues
 
+- **Rear camera timing** — The reported 74.5 fps timing has no observed impact on normal use.
 - **SLPI SSR on suspend resume**: Resuming from `s2idle` can trigger a `sensor_process` fatal error on SLPI (`5c00000.remoteproc`), which remoteproc SSR recovers automatically without interrupting the rest of the system.
 - **Video**: Chromium VA playback requires matching userspace. Direct V4L2 VP9 still returns an empty ERROR/LAST and has same-fd restart issues.
 - **Suspend mode**: Only `s2idle` is supported (`deep` is not supported).
+
+### Notes for third-party developers
+
+The distribution does not provide a 96 kHz audio mode. The stock speaker protection path has a known limitation at 96 kHz and may time out when playback pauses. Keep speaker protection enabled at 48 kHz.
 
 ## Patch Series (For Reviewers)
 

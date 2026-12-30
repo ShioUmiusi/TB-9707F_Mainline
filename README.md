@@ -33,22 +33,29 @@
 | 触摸与手写笔（NT36523 TDDI） | 可用 | DRM `panel_follower` `.panel_enabled` 延迟初始化 |
 | GPU（Adreno 650 / Turnip） | 可用 | ACD / DDR / GMU (305–670 MHz) |
 | 视频硬解（`qcom-iris` V4L2） | 可用 | H.264 4K60 硬解可用（`qcom-venus` 已禁用） |
-| 音频（双 CS35L45 外放、WCD9385 3.5 mm 耳机、双麦） | 可用 | 外放 24-bit / 48 kHz 开启 Halo DSP 保护，96 kHz 直通需旁路保护（开启保护时停播可能超时）；耳机 24-bit 48 / 96 kHz、全双工、耳机热插拔及 `s2idle`/ADSP SSR 恢复 |
+| 音频（双 CS35L45 外放、WCD9385 3.5 mm 耳机、双麦） | 可用 | 外放采用 24-bit / 48 kHz，开启 Halo DSP 保护。支持全双工、耳机热插拔及休眠或 ADSP 重启后恢复。 |
 | USB-C / USB 3.0（设备/主机、正反插、休眠） | 可用 | NB7VPQ904M 均衡与系统休眠 PM |
 | USB-C 视频输出（DP Alt Mode / HDMI 拓展坞） | 可用 | 2-lane HBR2 + USB 3.0 并发（Pin Assignment D，1080p@120Hz） |
 | USB-PD 透传（`PR_SWAP`、`sink + host`） | 可用 | 支持拓展坞（如 100W PD 12V 档）与手柄 PD 透传 |
-| 震动（2× AW8697）、游戏模式侧键 | 可用 | — |
+| 震动（2× AW8697）、游戏模式侧键 | 可用 | 已在 Armada 实机确认振感。 |
 | Wi-Fi（QCA6391 / `ath11k`）、蓝牙（`hci_qca`） | 可用 | — |
 | 传感器（SLPI / FastRPC）、7 路板级热区、电量计、UFS、microSD | 可用 | — |
 | 系统休眠（`s2idle`） | 可用 | RTC 与按键唤醒，USB / 触控 / Wi-Fi 自动恢复 |
-| 摄像头（后摄 OV13B10 + GT9768、前摄 S5K4H7） | 可用 | 前后摄预览与四向旋转已验证（配套 `rootfs-ubuntu` GNOME Snapshot 补丁） |
+| 摄像头（后摄 OV13B10 + GT9768、前摄 S5K4H7） | 可用 | 前后摄预览、后摄自动对焦及四向旋转已测试。GNOME Snapshot 旋转需配套 Ubuntu 补丁。 |
 | 快充电荷泵（SMB1396） | 未支持 | 开发中 |
+
+Armada 已实测游戏运行及 G3 手柄游戏内输入。具体游戏兼容性取决于游戏和运行环境。高级 ISP 处理由 libcamera 项目推进。
 
 ## 已知问题
 
-- **摄像头自动对焦与后摄时序**：后摄 OV13B10 + GT9768 自动对焦与后摄 74.5 fps 时序仍待进一步收口。
+- **后摄时序**：已知 74.5 fps 时序现象，未观察到对正常使用的影响。
+- **休眠唤醒**：从 `s2idle` 唤醒时，SLPI 偶尔会发生传感器进程异常，随后由 remoteproc 自动重启恢复。
 - **视频**：Chromium VA 播放需配套用户态。直接 V4L2 VP9 仍有空 ERROR/LAST 和同一 fd 重播问题。
 - **电源管理**：系统休眠仅支持 `s2idle`（不支持 `deep`）。
+
+### 第三方开发者注意事项
+
+发行版不提供 96 kHz 音频模式。原厂外放 DSP 保护链路在 96 kHz 下存在限制，暂停播放时可能超时。集成时请保留 48 kHz 外放及 DSP 保护。
 
 ## 补丁索引（供审阅）
 
