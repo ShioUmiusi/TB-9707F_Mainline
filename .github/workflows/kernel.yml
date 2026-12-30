@@ -17,10 +17,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [y700, y700-builtin]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -28,7 +24,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev device-tree-compiler e2fsprogs kmod zstd
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev device-tree-compiler e2fsprogs
       - name: Check deployment and release inputs
         run: |
           python3 tests/deployment.py -v
@@ -38,10 +34,10 @@ jobs:
           git clone --depth 1 --branch v7.3 https://github.com/torvalds/linux.git linux
           git -C linux -c user.name=CI -c user.email=ci@example.org am "$PWD"/patches/*.patch
       - name: Compile and package
-        run: bash scripts/ci-build.sh "${{ matrix.profile }}"
+        run: bash scripts/ci-build.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: tb9707f-7.3.0-${{ matrix.profile }}-${{ github.sha }}
+          name: tb9707f-7.3.0-builtin-${{ github.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 14

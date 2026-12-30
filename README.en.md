@@ -87,15 +87,14 @@ git clone --depth 1 -b v7.3 https://git.kernel.org/pub/scm/linux/kernel/git/torv
 cd tree
 git am ../patches/*.patch
 ../scripts/build.sh
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" modules
 cd ..
 ```
 
 ### Automated builds
 
-GitHub Actions builds both profiles on main pushes, v* tags, pull requests and manual runs. Download the artifact for your commit and verify it with `sha256sum -c SHA256SUMS`. Both contain Image, base DTB, board.dtbo, resolved config and revision information. Only `y700` includes modules.tar.zst. For the built-in profile run `CONFIG="$PWD/../config/y700-builtin.config" ../scripts/build.sh` from tree and skip the modules command. Neither artifact is flashable.
+GitHub Actions builds one kernel with `CONFIG_MODULES=n` on main pushes, v* tags, pull requests and manual runs. The rootfs ships separately and needs no matching kernel module package. Verify the extracted Image, base DTB, board.dtbo, resolved config and revision information with `sha256sum -c SHA256SUMS`. Package the boot images separately before flashing.
 
-Install the board ZAP (qcom/sm8250/a650_zap.mbn) and distribution qcom/a650_sqe.fw and qcom/a650_gmu.bin on the real root before boot. Built-in Adreno waits for a DRM open after switch_root. The new profiles still need boot testing as a complete build. Iris CAPTURE restart and same-fd START have different results. Same-fd VP9 replay remains unresolved.
+Install the board ZAP (qcom/sm8250/a650_zap.mbn) and distribution qcom/a650_sqe.fw and qcom/a650_gmu.bin on the real root before boot. Built-in Adreno waits for a DRM open after switch_root. The built-in release still needs boot testing as a complete build. Iris CAPTURE restart and same-fd START have different results. Same-fd VP9 replay remains unresolved.
 
 ### Boot images
 

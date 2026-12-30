@@ -33,17 +33,17 @@ for name in output('git', 'ls-files', '-z').strip('\0').split('\0'):
 
 if len(sys.argv) == 1:
     sys.exit(0)
-profile, directory = sys.argv[1:]
-builtin = profile == 'y700-builtin'
-b = Path(directory).resolve()
+b = Path(sys.argv[1]).resolve()
 cfg = (b / '.config').read_text().splitlines()
 expected = dict(DRM_MSM='y', VIDEO_QCOM_IRIS='y', TOUCHSCREEN_NT36523_SPI='y',
                 SND_SOC_CS35L45_I2C='y', STRICT_DEVMEM='y', EXCLUSIVE_SYSTEM_RAM='y')
 for driver in ('CHARGER_QCOM_PM8150B', 'ATH11K_PCI', 'INPUT_AW8697'):
-    expected[driver] = 'y' if builtin else 'm'
+    expected[driver] = 'y'
 for key, value in expected.items():
     check(f'CONFIG_{key}={value}' in cfg, key)
-check(('CONFIG_MODULES=y' in cfg) == (not builtin), 'Wrong module profile')
+check('# CONFIG_MODULES is not set' in cfg and not any(
+    line.startswith('CONFIG_') and line.endswith('=m') for line in cfg
+), 'Release requires built-in drivers only')
 for key in ('DEBUG_KERNEL', 'PM_DEBUG', 'DEBUG_FS', 'DEBUG_INFO', 'FTRACE',
             'DYNAMIC_DEBUG', 'KPROBES', 'CHARGER_QCOM_SMB2'):
     check(not any(line.startswith(f'CONFIG_{key}=') for line in cfg), key)
@@ -58,4 +58,4 @@ with tempfile.TemporaryDirectory() as tmp:
     for alias in ('i2c16', 'i2c17'):
         bus = output('fdtget', merged, '/__symbols__', alias)
         check(output('fdtget', '-t', 'u', merged, bus, 'clock-frequency') == '1000000', alias)
-print(profile, 'passed')
+print('Built-in kernel passed')

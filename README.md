@@ -87,15 +87,14 @@ git clone --depth 1 -b v7.3 https://git.kernel.org/pub/scm/linux/kernel/git/torv
 cd tree
 git am ../patches/*.patch
 ../scripts/build.sh
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" modules
 cd ..
 ```
 
 ### 自动构建
 
-推送到 main、推送 v* 标签、提交 PR 或手动运行时，GitHub Actions 分别构建两套配置。按提交号下载，解压后运行 `sha256sum -c SHA256SUMS`。两包都含 Image、基础 DTB、board.dtbo、最终配置与版本信息，只有 `y700` 含 modules.tar.zst。手工构建内建版时，在 tree 目录运行 `CONFIG="$PWD/../config/y700-builtin.config" ../scripts/build.sh`，跳过 modules 命令。两包均不可直接刷写。
+推送到 main、推送 v* 标签、提交 PR 或手动运行时，GitHub Actions 只构建全内建内核（`CONFIG_MODULES=n`）。rootfs 独立发布，无需配套内核模块包。产物包含 Image、基础 DTB、board.dtbo、最终配置与版本信息。解压后运行 `sha256sum -c SHA256SUMS` 校验，再按下文打包启动镜像。
 
-启动前在系统根部署板级 qcom/sm8250/a650_zap.mbn 及发行版 qcom/a650_sqe.fw、qcom/a650_gmu.bin。内建 Adreno 在切根后再次打开 DRM 时加载。两套新配置均待整体验机。Iris 的 CAPTURE 重启与同一文件描述符 START 结果有别，VP9 后者仍未解决。
+启动前在系统根部署板级 qcom/sm8250/a650_zap.mbn 及发行版 qcom/a650_sqe.fw、qcom/a650_gmu.bin。内建 Adreno 在切根后再次打开 DRM 时加载。全内建发布配置待整体验机。Iris 的 CAPTURE 重启与同一文件描述符 START 结果有别，VP9 后者仍未解决。
 
 ### 启动镜像
 

@@ -38,9 +38,7 @@ cd "$KDIR"
 
 make_args="ARCH=arm64 CROSS_COMPILE=$CROSS O=$KDIR/$OUT"
 
-# Pin the release string. scripts/setlocalversion appends -g<sha>-dirty whenever
-# the tree is a git checkout, and the rootfs indexes modules under plain 7.3.0,
-# so an unpinned build produces a kernel that cannot load a single module.
+# Keep the release string independent of the local Git checkout.
 make_args="$make_args LOCALVERSION="
 
 # 1. Config. defconfig plus the board fragment. merge_config.sh insists the
