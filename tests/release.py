@@ -1,0 +1,61 @@
+"""Check the tracked payload and, optionally, a built board profile."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+
+
+def check(condition, reason):
+    if not condition:
+        raise SystemExit(reason)
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=root, text=True).strip()
+
+
+patches = sorted((root / 'patches').glob('*.patch'))
+check([int(p.name[:4]) for p in patches] ==
+      [i for i in range(1, 74) if i not in (4, 15, 19)], 'Unexpected series')
+private = re.compile(rb'(?i)\bHA1[A-Z0-9]{5}\b|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}'
+                     rb'|androidboot\.serialno=|/mnt/[cd]/|/home/[^ /]+/|[a-z]:\\users\\')
+probe = re.compile(rb'initcall_debug|keep_bootcon|earlycon=|regpoke|smbdump|Q6ASM-RD'
+                   rb'|trace_printk\(|#define NVT_DEBUG 1|Adreno first open after')
+for name in output('git', 'ls-files', '-z').strip('\0').split('\0'):
+    path = root / name
+    data = path.read_bytes()
+    check(b'\0' not in data and not private.search(data), 'Review identity or binary in ' + name)
+    if name.startswith(('config/', 'patches/', 'dts/')):
+        check(not probe.search(data), 'Review diagnostic in ' + name)
+
+if len(sys.argv) == 1:
+    sys.exit(0)
+profile, directory = sys.argv[1:]
+builtin = profile == 'y700-builtin'
+b = Path(directory).resolve()
+cfg = (b / '.config').read_text().splitlines()
+expected = dict(DRM_MSM='y', VIDEO_QCOM_IRIS='y', TOUCHSCREEN_NT36523_SPI='y',
+                SND_SOC_CS35L45_I2C='y', STRICT_DEVMEM='y', EXCLUSIVE_SYSTEM_RAM='y')
+for driver in ('CHARGER_QCOM_PM8150B', 'ATH11K_PCI', 'INPUT_AW8697'):
+    expected[driver] = 'y' if builtin else 'm'
+for key, value in expected.items():
+    check(f'CONFIG_{key}={value}' in cfg, key)
+check(('CONFIG_MODULES=y' in cfg) == (not builtin), 'Wrong module profile')
+for key in ('DEBUG_KERNEL', 'PM_DEBUG', 'DEBUG_FS', 'DEBUG_INFO', 'FTRACE',
+            'DYNAMIC_DEBUG', 'KPROBES', 'CHARGER_QCOM_SMB2'):
+    check(not any(line.startswith(f'CONFIG_{key}=') for line in cfg), key)
+
+dtb = b / 'arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dtb'
+with tempfile.TemporaryDirectory() as tmp:
+    merged = Path(tmp) / 'merged.dtb'
+    subprocess.run(['fdtoverlay', '-i', dtb, '-o', merged, b / 'board.dtbo'], check=True)
+    output('fdtget', merged, '/soc', 'lenovo,abl-dtbo-applied')
+    args = output('fdtget', merged, '/chosen', 'bootargs')
+    check(not probe.search(args.encode()) and 'earlycon' not in args, 'bootargs')
+    for alias in ('i2c16', 'i2c17'):
+        bus = output('fdtget', merged, '/__symbols__', alias)
+        check(output('fdtget', '-t', 'u', merged, bus, 'clock-frequency') == '1000000', alias)
+print(profile, 'passed')

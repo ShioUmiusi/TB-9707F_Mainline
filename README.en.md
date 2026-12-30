@@ -16,7 +16,7 @@ Companion userspace platform files and Ubuntu 26.04 rootfs scripts live in [TB-9
 
 | Path | Contents |
 |---|---|
-| `patches/` | 70 patches (`0001`, `0002`, `0003`, `0005`–`0071`) applied in order on Linux `v7.3` |
+| `patches/` | 70 patches (`0001`, `0002`, `0003`, `0005`–`0014`, `0016`–`0018`, `0020`–`0073`) applied in order on Linux `v7.3` |
 | `dts/` | Board device tree (`sm8250-lenovo-tb9707f.dts`, `.dtsi`, `s5k4h7.dtsi`); see [dts/README.md](dts/README.md) |
 | `config/y700.config` | Board config fragment merged on top of `arm64 defconfig` |
 | `scripts/build.sh` | Merges config and builds the base DTB, overlay and kernel image |
@@ -52,14 +52,13 @@ Features are listed as working only after verification on hardware:
 
 ## Patch Series (For Reviewers)
 
-70 patches (`0001`, `0002`, `0003`, `0005`–`0071`) on top of upstream `torvalds/linux v7.3`:
+70 patches (`0001`, `0002`, `0003`, `0005`–`0014`, `0016`–`0018`, `0020`–`0073`) on top of upstream `torvalds/linux v7.3`:
 
 | Area | Patches |
 |---|---|
 | Boot & SoC DT | `0001`–`0003`, `0056` (`sm8250` memory unit-addresses & CPU-DDR active-only interconnect tags, `pm8150l` label, board DTB target, DT symbols for ABL) |
 | Display (DSI / DPU / NT36523) | `0005`–`0014`, `0028`, `0037`–`0039`, `0055` (7nm C-PHY lane & slave PHY clock sync, dispcc MDP clock, cmd/video ordering, NT36523 reset/modes, MDSS reset, bonded master INTF timing, dual-DSI command broadcast) |
-| Early console | `0015` |
-| Power & charging | `0016`, `0019` (PM8150B charger base, `qcom_smbx` SMB5 support) |
+| Power & charging | `0016` (PM8150B charger) |
 | Touch & haptics | `0017`, `0031` (NT36523 SPI driver and `.panel_enabled` defer), `0018` (AW8697 haptics) |
 | USB-C / PD / DP Alt Mode | `0020`–`0026`, `0046`–`0048` (NB7VPQ904M remove/EQ/`typec-mux`/sleep PM, `dwc3` `USB_ROLE_NONE`, `qcom-pmic-typec` `set_cc`/`PR_SWAP` and Hard Reset/`SIG_TX`/RX restart) |
 | Audio (QDSP6 / SoundWire / Codecs) | `0027`, `0029`–`0030`, `0032`–`0035`, `0040`–`0045`, `0049`–`0054`, `0060`–`0061` (CS35L45 Halo DSP port & lifecycle/hibernate/flush fixes, `q6*`/APR/LPASS lifecycle & readiness, PDR sync UP INDACK, SoundWire IRQ/recovery/SSR gate, WCD938x symmetric reset/MBHC/CLSH, `soc-core` UAF backport) |
@@ -67,9 +66,9 @@ Features are listed as working only after verification on hardware:
 | Cameras (CAMCC / I2C sensors & VCM) | `0057`–`0058` (`camcc-sm8250` clocks, front S5K4H7, GT97xx VCM, and rear OV13B10 adaptation) |
 | FastRPC & `s2idle` | `0059` (`fastrpc` PD lifecycle, static PD ownership, and freezable invoke wait) |
 | GT97xx / CCI | `0062` |
-| A650 BCM / GMU | `0063`–`0065` |
+| A650 BCM / GMU | `0063`–`0065`, `0073` |
 | UFS lane clocks | `0066` |
-| Iris Gen1 P010 / HEVC / EOS | `0067`–`0069` |
+| Iris Gen1 P010 / HEVC / EOS | `0067`–`0069`, `0072` |
 | SCM VMID / FastRPC / remoteproc | `0070`–`0071` |
 
 See [docs/bringup.md](docs/bringup.md) for root causes behind each group.
@@ -91,6 +90,12 @@ git am ../patches/*.patch
 make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" modules
 cd ..
 ```
+
+### Automated builds
+
+GitHub Actions builds both profiles on main pushes, v* tags, pull requests and manual runs. Download the artifact for your commit and verify it with `sha256sum -c SHA256SUMS`. Both contain Image, base DTB, board.dtbo, resolved config and revision information. Only `y700` includes modules.tar.zst. For the built-in profile run `CONFIG="$PWD/../config/y700-builtin.config" ../scripts/build.sh` from tree and skip the modules command. Neither artifact is flashable.
+
+Install the board ZAP (qcom/sm8250/a650_zap.mbn) and distribution qcom/a650_sqe.fw and qcom/a650_gmu.bin on the real root before boot. Built-in Adreno waits for a DRM open after switch_root. The new profiles still need boot testing as a complete build. Iris CAPTURE restart and same-fd START have different results. Same-fd VP9 replay remains unresolved.
 
 ### Boot images
 
@@ -138,7 +143,7 @@ Thanks to [QingTin-YL](https://github.com/QingTin-YL), [Nioctris](https://github
 - Neil Armstrong: prior art for `0026` (`nb7vpq904m` `typec-mux` registration)
 - Vladislav / `linux-usb` `qcom-pmic-typec` `[PATCH v2]` (2026-12-12): prior art for `EXIT_SNK_BASED_ON_CC`, Hard Reset frame type, and RX restart in `0047`/`0048`
 - Tyler Baker — `ASoC: soc-core` (commit `33a130f6ed8c`): backport in `0054` for duplicate CODEC DAI name UAF
-- `qcom_smbx` SMB5 series (`[PATCH v4 2/2]`): basis for `0019`; Awinic vendor driver: port source for `0018`; upstream `pmi8998` charger driver: basis for `0016`
+- Awinic vendor driver: port source for `0018`; upstream `pmi8998` charger driver: basis for `0016`
 
 ## License
 

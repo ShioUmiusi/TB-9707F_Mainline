@@ -1,0 +1,48 @@
+From: ShioUmiusi <i@seaslug.moe>
+Subject: [PATCH] drm/msm: defer built-in Adreno loading until switch_root on TB-9707F
+
+Allow early fbdev scanout. Retry GPU initialisation on the next open
+after the firmware loader can see the board firmware on the real root.
+
+diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
+@@ -8,6 +8,8 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/fault-inject.h>
+ #include <linux/debugfs.h>
++#include <linux/fs_struct.h>
++#include <linux/init.h>
+ #include <linux/of_address.h>
+ #include <linux/uaccess.h>
+ 
+@@ -202,8 +204,28 @@ static void load_gpu(struct drm_device *dev)
+ 
+ 	mutex_lock(&init_lock);
+ 
+-	if (!priv->gpu)
++	if (!priv->gpu) {
++#if IS_BUILTIN(CONFIG_DRM_MSM)
++		/*
++		 * The in-kernel fbdev client opens the primary before /init.
++		 * Keep scanout available, but wait for the firmware loader's
++		 * own root to leave initramfs. A later open retries normally.
++		 */
++		if (of_machine_is_compatible("lenovo,tb9707f")) {
++			struct path root;
++			bool early;
++
++			get_fs_root(userspace_init_fs, &root);
++			early = root.dentry->d_sb->s_type == &rootfs_fs_type;
++			path_put(&root);
++			if (early) {
++				mutex_unlock(&init_lock);
++				return;
++			}
++		}
++#endif
+ 		priv->gpu = adreno_load_gpu(dev);
++	}
+ 
+ 	mutex_unlock(&init_lock);
+ }

@@ -43,7 +43,7 @@
 		#size-cells = <2>;
 		ranges;
 
-		bootargs = "console=tty0 console=ttyMSM0,115200n8 earlycon keep_bootcon loglevel=7 panic=-1 clk_ignore_unused regulator_ignore_unused pd_ignore_unused initcall_debug";
+		bootargs = "console=tty0 console=ttyMSM0,115200n8 panic=-1 clk_ignore_unused regulator_ignore_unused pd_ignore_unused";
 
 		framebuffer: framebuffer@9c000000 {
 			status = "disabled";
@@ -1210,7 +1210,7 @@
  */
 /* 2026-10-29 17:00 存储方案：重新启用 UFS（原为绕开 err_handler/devfreq 死锁而关） */
 
-/* keep simplefb alive: no DRM/kms takeover while debugging */
+/* keep simplefb alive: no DRM/kms takeover */
 
 /* 2026-11-02: 单变量实验 —— dispcc probe 会重写 PLL/分频寄存器
  * (qcom_cc_really_probe -> qcom_cc_clk_pll_configure / clk_regs_configure)，
@@ -1418,6 +1418,7 @@
  * which matches the vendor qupv3_se16/17_i2c_active states exactly.
  */
 &i2c16 {
+	clock-frequency = <1000000>;
 	status = "okay";
 
 	/*
@@ -1493,6 +1494,7 @@
 };
 
 &i2c17 {
+	clock-frequency = <1000000>;
 	status = "okay";
 
 	/*

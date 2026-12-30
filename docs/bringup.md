@@ -1,6 +1,6 @@
 # Technical Bring-up Notes — TB-9707F (SM8250-AC)
 
-Architectural constraints and root causes behind the patch series in `patches/` (70 patches, 0001–0003 and 0005–0071).
+Architectural constraints and root causes behind the patch series in `patches/` (70 patches, 0001–0003, 0005–0014, 0016–0018 and 0020–0073).
 
 ## 1. Native ABL handoff (`0003`)
 

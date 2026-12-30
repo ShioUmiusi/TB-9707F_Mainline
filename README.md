@@ -16,7 +16,7 @@
 
 | 路径 | 说明 |
 |---|---|
-| `patches/` | 按序应用在 Linux `v7.3` 上的 70 个补丁（`0001`, `0002`, `0003`, `0005`–`0071`） |
+| `patches/` | 按序应用在 Linux `v7.3` 上的 70 个补丁（`0001`, `0002`, `0003`, `0005`–`0014`, `0016`–`0018`, `0020`–`0073`） |
 | `dts/` | 板级设备树（`sm8250-lenovo-tb9707f.dts`、`.dtsi`、`s5k4h7.dtsi`），详见 [dts/README.md](dts/README.md) |
 | `config/y700.config` | 合并在 `arm64 defconfig` 之上的板级配置片段 |
 | `scripts/build.sh` | 合并配置、编译主 DTB、覆盖层 与内核镜像 |
@@ -52,14 +52,13 @@
 
 ## 补丁索引（供审阅）
 
-基于上游 `torvalds/linux v7.3`，共 70 个补丁（`0001`, `0002`, `0003`, `0005`–`0071`）：
+基于上游 `torvalds/linux v7.3`，共 70 个补丁（`0001`, `0002`, `0003`, `0005`–`0014`, `0016`–`0018`, `0020`–`0073`）：
 
 | 子系统 | 补丁 |
 |---|---|
 | 启动与 SoC 设备树 | `0001`–`0003`、`0056`（`sm8250` 内存节点与 CPU-DDR `active-only` 互联投票、`pm8150l` 标签、板级 DTB 构建、导出 ABL 覆盖层需要的符号） |
 | 显示（DSI / DPU / NT36523） | `0005`–`0014`、`0028`、`0037`–`0039`、`0055`（7nm C-PHY 通道与从 PHY 时钟同步、MDP 时钟不驻留、命令/视频时序、NT36523 复位与面板参数、MDSS 复位、双 INTF 主时钟引擎、双 DSI 命令广播） |
-| 早期调试串口 | `0015` |
-| 供电与充电 | `0016`、`0019`（PM8150B 充电基础、`qcom_smbx` SMB5 支持） |
+| 供电与充电 | `0016`（PM8150B 充电） |
 | 触摸与震动 | `0017`、`0031`（NT36523 SPI 驱动与 `.panel_enabled` 延迟初始化）、`0018`（AW8697 震动） |
 | USB-C / PD / DP Alt Mode | `0020`–`0026`、`0046`–`0048`（NB7VPQ904M 移除/均衡/`typec-mux`/休眠 PM、`dwc3` `USB_ROLE_NONE`、`qcom-pmic-typec` `set_cc`/`PR_SWAP` 与 Hard Reset/`SIG_TX`/RX 复位） |
 | 音频（QDSP6 / SoundWire / Codec） | `0027`、`0029`–`0030`、`0032`–`0035`、`0040`–`0045`、`0049`–`0054`、`0060`–`0061`（CS35L45 Halo DSP 移植与生命周期/休眠/停流修复、`q6*`/APR/LPASS 生命周期与就绪检查、PDR UP 同步 INDACK、SoundWire IRQ/恢复/SSR 门控、WCD938x 对称复位/MBHC/CLSH、`soc-core` UAF 回移） |
@@ -67,9 +66,9 @@
 | 摄像头（CAMCC / I2C 传感器与 VCM） | `0057`–`0058`（`camcc-sm8250` 时钟、前摄 S5K4H7、GT97xx VCM 与后摄 OV13B10 适配） |
 | FastRPC 与 `s2idle` | `0059`（`fastrpc` PD 生命周期、静态 PD 所有权与 `freezable` 调用等待） |
 | GT97xx / CCI | `0062` |
-| A650 BCM / GMU | `0063`–`0065` |
+| A650 BCM / GMU | `0063`–`0065`, `0073` |
 | UFS lane clocks | `0066` |
-| Iris Gen1 P010 / HEVC / EOS | `0067`–`0069` |
+| Iris Gen1 P010 / HEVC / EOS | `0067`–`0069`, `0072` |
 | SCM VMID / FastRPC / remoteproc | `0070`–`0071` |
 
 详细根因分析见 [docs/bringup.md](docs/bringup.md)。
@@ -91,6 +90,12 @@ git am ../patches/*.patch
 make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=build LOCALVERSION= -j"$(nproc)" modules
 cd ..
 ```
+
+### 自动构建
+
+推送到 main、推送 v* 标签、提交 PR 或手动运行时，GitHub Actions 分别构建两套配置。按提交号下载，解压后运行 `sha256sum -c SHA256SUMS`。两包都含 Image、基础 DTB、board.dtbo、最终配置与版本信息，只有 `y700` 含 modules.tar.zst。手工构建内建版时，在 tree 目录运行 `CONFIG="$PWD/../config/y700-builtin.config" ../scripts/build.sh`，跳过 modules 命令。两包均不可直接刷写。
+
+启动前在系统根部署板级 qcom/sm8250/a650_zap.mbn 及发行版 qcom/a650_sqe.fw、qcom/a650_gmu.bin。内建 Adreno 在切根后再次打开 DRM 时加载。两套新配置均待整体验机。Iris 的 CAPTURE 重启与同一文件描述符 START 结果有别，VP9 后者仍未解决。
 
 ### 启动镜像
 
@@ -139,7 +144,7 @@ fastboot flash dtbo out/dtbo.img && fastboot flash boot out/boot.img && fastboot
 - Vladislav / `linux-usb` `qcom-pmic-typec` `[PATCH v2]`（2026-12-12）：`0047`/`0048` 中 `EXIT_SNK_BASED_ON_CC`、Hard Reset 帧类型与 RX 复位对照
 - Tyler Baker — `ASoC: soc-core`（commit `33a130f6ed8c`）：`0054` 重复 CODEC DAI 名称 UAF 回移
 - Zhi Mao `<zhi.mao@mediatek.com>`（MediaTek，`media: i2c: Add GT97xx VCM driver` v2）：`0058` GT97xx 对焦马达驱动来源
-- `qcom_smbx` SMB5 系列（`[PATCH v4 2/2]`）：`0019` 基础；Awinic 原厂驱动：`0018` 移植来源；上游 `pmi8998` 充电驱动：`0016` 基础
+- Awinic 原厂驱动：`0018` 移植来源；上游 `pmi8998` 充电驱动：`0016` 基础
 
 ## 许可
 

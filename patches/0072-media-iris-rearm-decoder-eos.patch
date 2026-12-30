@@ -1,0 +1,44 @@
+From 8ab71478338773293c953ba6d3dffb76d3947da8 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Mon, 28 Dec 2026 20:21:06 +0800
+Subject: [PATCH] media: iris: rearm decoder EOS on START and CAPTURE restart
+
+A previous LAST marks the mem2mem context stopped. Clear that gate after a successful restart so that the next drain can signal EOS. Reset the instance LAST latch on START as streamon already does.
+---
+ drivers/media/platform/qcom/iris/iris_vdec.c | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index 0f6b560ae..a3f9ed95c 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -416,7 +416,9 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+ 	if (ret)
+ 		goto error;
+ 
+-	return ret;
++	/* A CAPTURE restart also begins a new drain cycle. */
++	v4l2_m2m_clear_state(inst->m2m_ctx);
++	return 0;
+ 
+ error:
+ 	iris_session_streamoff(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+@@ -527,7 +529,14 @@ int iris_vdec_start_cmd(struct iris_inst *inst)
+ 		return -EBUSY;
+ 	}
+ 
+-	return iris_inst_change_sub_state(inst, clear_sub_state, 0);
++	ret = iris_inst_change_sub_state(inst, clear_sub_state, 0);
++	if (ret)
++		return ret;
++
++	inst->last_buffer_dequeued = false;
++	v4l2_m2m_clear_state(inst->m2m_ctx);
++
++	return 0;
+ }
+ 
+ int iris_vdec_stop_cmd(struct iris_inst *inst)
+-- 
+2.43.0
+
