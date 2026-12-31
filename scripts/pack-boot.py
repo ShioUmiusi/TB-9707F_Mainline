@@ -74,7 +74,10 @@ def make_boot(args):
     ramdisk = args.ramdisk.read_bytes()
     require(gzip.decompress(ramdisk), 'Empty initramfs')
     dtb = args.base.read_bytes()
-    head[64:576] = b'androidboot.hardware=qcom androidboot.usbcontroller=a600000.dwc3'.ljust(512, b'\0')
+    cmdline = b'androidboot.hardware=qcom androidboot.usbcontroller=a600000.dwc3'
+    if args.armada:
+        cmdline += b' fbcon=rotate:1 msm.eviction_can_block=N'
+    head[64:576] = cmdline.ljust(512, b'\0')
     head[608:1632] = bytes(1024)
     struct.pack_into('<I', head, 8, len(kernel))
     struct.pack_into('<I', head, 16, len(ramdisk))
@@ -91,6 +94,8 @@ def make_boot(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--armada', action='store_true',
+                        help='Use landscape fbcon and nonblocking MSM eviction for Armada')
     for name in ('boot_template', 'dtbo_template', 'image', 'ramdisk', 'base', 'overlay', 'output'):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()

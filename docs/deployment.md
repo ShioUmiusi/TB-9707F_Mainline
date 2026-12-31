@@ -1,4 +1,4 @@
-# TB-9707F deployment checks
+# TB-9707F boot and calibration
 
 ## Native ABL pair
 
@@ -7,32 +7,12 @@ Confirm the selected board on this device from its stock Android device tree
 use `fdtget -t x stock-selected.dtb / qcom,board-id` on a known selected FDT).
 Proceed only for `10008 0`.
 
-With Python 3 and device-tree-compiler installed, use the original DTBO
-from the matching stock build. Keep the stock boot v2 template alongside it.
-
-```sh
-python3 scripts/dtbo-template.py stock/dtbo.img dtbo-template.img
-```
-
-The ZUI 15 418 sample has 13 entries. The unique match was zero-based entry
-7. The tool reads each FDT root, rejects missing or ambiguous matches, keeps
-the matching entry's ID, revision and custom words, and places the unmodified
-FDT at offset 4096 in a page-padded v0 table (32/32/1/32/4096/0).
-The output file must not exist. This is a template only. The independent
-12 GB tester built a template from board.dtbo instead, so the stock extraction
-procedure has separate host validation.
-
-Use the [paired build command](../README.en.md) with the matching base and
-board.dtbo from one build. Its output directory **must not exist**, even
-empty. The packer checks the memory placeholder, model, compatible, soc symbol,
-both board IDs and actual overlay application including the /soc marker.
-It replaces the template payload with the build overlay. Keep boot.img and
-dtbo.img together. Never deploy the extracted template as the finished image.
+Use boot.img and dtbo.img from the same build. Both 8 GB and 12 GB models rely on the bootloader to supply the memory layout. A stock DTBO template is not a deployable overlay. Back up the original persist partition before flashing.
 
 ## Provision before the first UCM or DSP Boot
 
 Use the Ubuntu platform's updated `tb9707f-ids` and matching install.sh,
-units and drop-ins together. The 38268d2 UCM alone lacks this provisioning.
+units and drop-ins together. The UCM alone lacks this provisioning.
 install.sh places a link from /usr/lib/firmware/cirrus/tb9707f-speakers.bin
 to /run/tb9707f-factory/tb9707f-speakers.bin on merged-/usr systems.
 The default invocation reads persist once with ro,noload and prepares the
@@ -51,7 +31,7 @@ bake per-device files into shared images.
 Input is ASCII decimal without whitespace, signs or redundant leading zeros:
 `audio/spk_{1,2}_cal_r` (1..2147483646) and
 `audio/spk_{1,2}_ambient` (0..2147483647). F0 is unused.
-Patch 0049 consumes Y7C1 followed by SPK1 then SPK2, each four big-endian
+The CS35L45 driver consumes Y7C1 followed by SPK1 then SPK2, each four big-endian
 32-bit words (R, 1, R+1, ambient). Only 36 bytes are generated.
 An existing identical file is retained. A 228-byte file adds two independent
 24-word scene blocks, each starting with 24. Matching calibration and block
@@ -77,7 +57,7 @@ Boot on both chips, compare each side's calibration with its own source and
 verify left-only and right-only material acoustically. Boot alone cannot
 verify scene data or stereo. In wm_adsp.c, an empty host-buffer list triggers
 a legacy probe. Its -ENODEV yields the info message
-`Legacy support not available`. This does not affect the accepted PCM path.
+`Legacy support not available`. This does not affect PCM playback.
 Investigate missing calibration or failed Boot events separately.
 
 ## Sensors and stereo orientation
@@ -92,7 +72,7 @@ Check the SLPI remoteproc state and actual sensor events independently.
 SSC runs on SLPI. The Ubuntu sensor setup provides sensor configuration,
 registry and the SDSP FastRPC daemon. libssc and iio-sensor-proxy expose
 accelerometer orientation over SensorProxy with the board mount correction.
-GNOME owns display rotation. The 38268d2 tb9707f-orientation-listener reads
+GNOME owns display rotation. The tb9707f-orientation-listener reads
 Mutter's DSI-1 logical transform. tb9707f-orientation applies Android angles
 and reads back both Protection cd CH_BAL controls. UCM initially uses 0°.
 
@@ -103,12 +83,8 @@ and reads back both Protection cd CH_BAL controls. UCM initially uses 0°.
 | Left | 2 | 270° | 00000000 | 00400000 |
 | Up | 3 | 180° | 00000000 | 00400000 |
 
-The Arch/Xorg report lacked SLPI firmware and the GNOME listener. XRandR
-`rotation=right` describes the display operation and cannot identify the USB
-edge. The tester preferred the 0° group. Repeat with the screen facing the
-viewer, USB left and camera right, then USB right and camera left. For each
-fixed grip record the desktop transform, rotation lock, manual angle,
-`tb9707f-orientation status` and audible side for the same known L/R clips
-on direct PCM and the default route. Compare both groups without moving
-the tablet. Record SensorProxy as unavailable when absent. Keep the existing
-mapping until comparable physical observations are available.
+The speaker mapping depends on the orientation reported by the desktop. A fixed landscape session needs a matching speaker profile.
+
+## Root selection
+
+Ubuntu and Armada share the built-in drivers. The initramfs selects the root. Console rotation and GPU memory reclaim settings from the boot image also apply when booting a fallback root.

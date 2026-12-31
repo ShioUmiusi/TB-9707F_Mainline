@@ -16,3 +16,5 @@
 	compatible = "lenovo,tb9707f-nt36523", "novatek,nt36523";
 	status = "okay";
 };
+
+#include "sm8250-sde-rotator.dtsi"

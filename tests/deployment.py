@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Run on Linux with Python 3, e2fsprogs, gzip and device-tree-compiler."""
 import gzip
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -81,15 +82,27 @@ class Deployment(unittest.TestCase):
         self.command(*pack)
         self.assertEqual(sorted(p.name for p in out.iterdir()), ['boot.img', 'dtbo.img'])
         self.assertEqual((out / 'dtbo.img').read_bytes(), data)
+        default = (out / 'boot.img').read_bytes()
+        base_args = b'androidboot.hardware=qcom androidboot.usbcontroller=a600000.dwc3'
+        self.assertEqual(default[64:576].rstrip(b'\0'), base_args)
+        self.command(*pack[:-1], 'armada', '--armada')
+        pair = self.d / 'armada'
+        armada = (pair / 'boot.img').read_bytes()
+        self.assertEqual(armada[64:576].rstrip(b'\0'),
+                         base_args + b' fbcon=rotate:1 msm.eviction_can_block=N')
+        self.assertEqual(default[:64] + default[576:], armada[:64] + armada[576:])
+        self.assertEqual((pair / 'dtbo.img').read_bytes(), data)
         self.command(*pack, ok=False)
 
     def test_docs(self):
-        for file in ('README.md', 'README.en.md', 'docs/bringup.md'):
-            doc = (ROOT / file).read_text()
-            for token in ('8156321117', '12 GB', 'deployment.md') + (
-                    ('b723c93', '38268d2') if file.startswith('docs/') else
-                    ('TB-9707F_Firmware', '18', 'initramfs.cpio.gz', 'tb9707f-ids')):
-                self.assertIn(token, doc)
+        for suffix in ('.md', '.en.md'):
+            readme = (ROOT / ('README' + suffix)).read_text()
+            for token in ('persist', '12 GB', 'TB-9707F_Firmware', 'docs/deployment.md',
+                          'docs/bringup.md', 'config/y700.config', 'dts/README.md'):
+                self.assertIn(token, readme)
+            for link in re.findall(r'\]\(([^)]+)\)', readme):
+                if not link.startswith('https://'):
+                    self.assertTrue((ROOT / link).exists(), link)
         dts = (ROOT / 'dts/sm8250-lenovo-tb9707f.dtsi').read_text()
         doc = (ROOT / 'docs/deployment.md').read_text()
         for name in ['qcom/sm8250/slpi.mbn'] + [

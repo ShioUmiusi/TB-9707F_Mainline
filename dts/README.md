@@ -5,17 +5,7 @@
 | 改动对象 | 存放位置 |
 |---|---|
 | 上游已有文件（`sm8250.dtsi`、`pm8150l.dtsi`、`pm8150b.dtsi`、`qcom/Makefile`） | `patches/` |
-| 本机新增文件（`sm8250-lenovo-tb9707f.dts`、`.dtsi`、`s5k4h7.dtsi`） | 本目录 |
-
-## 使用方法
-
-```sh
-git checkout v7.3
-git am ../patches/*.patch
-../scripts/build.sh
-```
-
-构建脚本复制板级源码，编译主 DTB 和 `board.dtso`，输出 `build/board.dtbo`。使用仓库首页的打包命令生成配套镜像。
+| 本机新增文件（`sm8250-lenovo-tb9707f.dts`、`.dtsi`、`s5k4h7.dtsi`、`sm8250-sde-rotator.dtsi`） | 本目录 |
 
 ## 文件
 

@@ -19,7 +19,7 @@ def output(*args):
 
 patches = sorted((root / 'patches').glob('*.patch'))
 check([int(p.name[:4]) for p in patches] ==
-      [i for i in range(1, 74) if i not in (4, 15, 19)], 'Unexpected series')
+      [i for i in range(1, 86) if i not in (4, 15, 19)], 'Unexpected series')
 private = re.compile(rb'(?i)\bHA1[A-Z0-9]{5}\b|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}'
                      rb'|androidboot\.serialno=|/mnt/[cd]/|/home/[^ /]+/|[a-z]:\\users\\')
 probe = re.compile(rb'initcall_debug|keep_bootcon|earlycon=|regpoke|smbdump|Q6ASM-RD'
@@ -37,7 +37,10 @@ b = Path(sys.argv[1]).resolve()
 cfg = (b / '.config').read_text().splitlines()
 expected = dict(DRM_MSM='y', VIDEO_QCOM_IRIS='y', TOUCHSCREEN_NT36523_SPI='y',
                 SND_SOC_CS35L45_I2C='y', STRICT_DEVMEM='y', EXCLUSIVE_SYSTEM_RAM='y')
-for driver in ('CHARGER_QCOM_PM8150B', 'ATH11K_PCI', 'INPUT_AW8697'):
+for driver in ('CHARGER_QCOM_PM8150B', 'ATH11K_PCI', 'INPUT_AW8697',
+               'TRANSPARENT_HUGEPAGE', 'SWAP', 'ZRAM', 'MEMCG', 'UNICODE',
+               'SQUASHFS_ZSTD', 'BINFMT_MISC', 'NTSYNC', 'INPUT_UINPUT', 'UHID',
+               'HIDRAW', 'BLK_DEV_LOOP', 'OVERLAY_FS'):
     expected[driver] = 'y'
 for key, value in expected.items():
     check(f'CONFIG_{key}={value}' in cfg, key)
@@ -53,6 +56,14 @@ with tempfile.TemporaryDirectory() as tmp:
     merged = Path(tmp) / 'merged.dtb'
     subprocess.run(['fdtoverlay', '-i', dtb, '-o', merged, b / 'board.dtbo'], check=True)
     output('fdtget', merged, '/soc', 'lenovo,abl-dtbo-applied')
+    rotator = output('fdtget', merged, '/__symbols__', 'sde_rotator')
+    check(output('fdtget', merged, rotator, 'compatible') == 'qcom,sm8250-sde-rotator',
+          'Offline rotator missing')
+    check(output('fdtget', merged, rotator, 'reg-names') == 'rot vbif sid', 'Rotator regions')
+    mdss = rotator.rsplit('/', 1)[0]
+    iommus = output('fdtget', '-t', 'x', merged, mdss, 'iommus').split()
+    check(iommus[1::3] == ['820', '215c'] and iommus[2::3] == ['402', '400'],
+          'Unexpected MDSS or rotator stream mapping')
     args = output('fdtget', merged, '/chosen', 'bootargs')
     check(not probe.search(args.encode()) and 'earlycon' not in args, 'bootargs')
     for alias in ('i2c16', 'i2c17'):
