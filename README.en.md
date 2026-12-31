@@ -11,7 +11,7 @@ Mainline Linux kernel port for **Lenovo Legion Y700 (2022, TB-9707F)** with Snap
 
 | Feature | Files |
 | --- | --- |
-| Hardware | The [device tree](dts/README.md) describes the dual-DSI panel, touch, audio and sensors. Both 8 GB and 12 GB models use the memory layout provided by the bootloader. |
+| Hardware | The [hardware reference](docs/hardware.md) and [device tree](dts/README.md) describe the dual-DSI panel, touch, audio and sensors. Both 8 GB and 12 GB models use the memory layout provided by the bootloader. |
 | Drivers | The [board configuration](config/y700.config) builds drivers into the kernel. [Patches](patches/) and [porting notes](docs/bringup.md) cover display, graphics, audio and power management. |
 | Boot | [Deployment notes](docs/deployment.md) explain boot image and DTBO pairing, [firmware](https://github.com/ShioUmiusi/TB-9707F_Firmware) and device-specific calibration. |
 

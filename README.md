@@ -11,7 +11,7 @@
 
 | 功能 | 仓库文件 |
 | --- | --- |
-| 板级硬件 | [设备树](dts/README.md)描述双 DSI 屏幕、触摸、音频和传感器。8 GB 与 12 GB 机型共用设备树，内存布局由引导程序提供。 |
+| 板级硬件 | [硬件参考](docs/hardware.md)和[设备树](dts/README.md)描述双 DSI 屏幕、触摸、音频和传感器。8 GB 与 12 GB 机型共用设备树，内存布局由引导程序提供。 |
 | 内核驱动 | [板级配置](config/y700.config)采用全内建驱动。[驱动补丁](patches/)及[移植说明](docs/bringup.md)涵盖显示、GPU、音频和电源管理。 |
 | 启动与固件 | [部署说明](docs/deployment.md)介绍启动镜像与 DTBO 的配对要求，以及[固件](https://github.com/ShioUmiusi/TB-9707F_Firmware)和本机校准数据的用途。 |
 
