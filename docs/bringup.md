@@ -19,6 +19,49 @@ See [deployment notes](deployment.md) for calibration and firmware requirements.
 - **Dual-DSI Command Broadcast**: Bonded DSI0/DSI1 command broadcast ensures panel DCS commands reach both links atomically without per-link skew.
 - **Panel Power & Reset**: The NT36523 panel requires `vddio` (20 ms settle) → `vdd` → `lab` / `ibb` (20 ms settle) followed by the 5-pulse reset sequence `<1 10><0 10><1 10><0 10><1 20>`.
 
+### Landscape scanout at 120 Hz
+
+The two DSI links carry pixels from the display controller to the panel.
+Inside the controller, each source pipe (SSPP) has its own line-width and
+clock limits. A plane can exceed a single pipe's fetch budget at 120 Hz
+even when the bonded links can drive the panel.
+
+For 90° and 270° rotation, the [SDE rotator](../dts/sm8250-sde-rotator.dtsi)
+writes an intermediate framebuffer. The TB-9707F waits for that write to
+finish before scanout (`dpu_rot_race` defaults to off). Starting scanout
+while the rotator is still writing risks reading incomplete output.
+Only one plane per CRTC can use the offline rotator in a frame. The
+compositor must handle any additional layers that need rotation.
+
+The plane code transforms the clipped source rectangle into the rotated
+buffer's coordinate system. Fetching the entire buffer after clipping
+would squeeze the image into the visible area and inflate the bandwidth
+estimate. The normal DPU allocator can then split the fetch using two
+rectangles on one SSPP (multirect) or a second scaler pipe. It checks each
+pipe independently. Both halves read the same completed rotation.
+
+The SM8250 fetch policy raises the low-buffer warning earlier for linear
+surfaces and requests bandwidth sooner for scaled, compressed surfaces.
+SSPP allocation also favors the previous CRTC so independent display
+commits do not repurpose a pipe while it is still fetching a frame.
+
+The rotation path builds on [RetroForge](https://github.com/retroforge-linux/os-build)
+and [Armada](https://github.com/armada-os/armada). The completion wait and
+split scanout path are TB-9707F adaptations.
+
+### Hardware color management
+
+The SM8250 display post-processing block (DSPP) exposes inverse gamma
+through the 256-entry `DEGAMMA_LUT` and a 17 × 17 × 17 gamut table through
+the `DPU_3D_LUT` CRTC property. The latter uses DRM color entries with red
+varying fastest. A compositor must program these properties to move the
+corresponding color transforms off the GPU.
+
+The [Pocknix](https://github.com/shuuri-labs/pocknix-os) implementation
+reserves the DSPP at modeset time and keeps it while the CRTC is enabled.
+Toggling a color transform can then update the tables without changing
+the display topology or forcing another modeset.
+
 ## 3. NT36523 TDDI Touch Initialization
 
 Touch and display share the same NT36523 TDDI IC and power rails. Running SPI resets or RAM firmware download during early `spi_driver.probe()` collides with `panel-novatek-nt36523` prepare and DSI bring-up.
@@ -68,5 +111,32 @@ The SCM and FastRPC patches preserve high VMIDs and pair a fixed ADSP heap with 
 
 ## 9. GPU and storage
 
-- Adreno 650 uses ACD, DDR votes and secondary rail selection. The display controller can split a rotated plane across two fetch paths.
-- The UFS driver balances lane clocks across runtime suspend and resume.
+### Adreno 650 and GPU memory
+
+The Adreno 650 power configuration coordinates ACD, DDR bandwidth votes
+and secondary rail selection.
+
+With `CONFIG_TRANSPARENT_HUGEPAGE` enabled, MSM requests a dedicated tmpfs
+mount for GEM buffers using the `within_size` policy. A huge page must fit
+entirely inside the backing file. Eligible buffers can still use ordinary
+pages if huge pages are unavailable.
+
+Under memory pressure, the MSM shrinker can wait for busy GPU buffers to
+become idle. The Armada boot profile sets `msm.eviction_can_block=N` to
+skip that wait. This can reduce reclaim stalls at the cost of reclaiming
+less memory in one pass. Idle buffers remain eligible for eviction when
+swap space is available. The kernel default allows waiting. The boot
+parameter applies to any root selected during that boot.
+
+When unwinding GPU virtual memory locks, `with_vm_locks()` saves the next
+list entry before dropping the current `vm_bo` reference. Releasing the
+last reference can unlink and free the current entry immediately.
+
+### Storage and Steam libraries
+
+The UFS driver balances lane clocks across runtime suspend and resume.
+For Steam libraries on ext4, `CONFIG_UNICODE` enables the kernel's
+case-insensitive filename lookup support. The filesystem must also have
+the `casefold` feature and the library directory must carry the `+F`
+attribute. Existing directories keep their original lookup behavior
+unless explicitly configured.
