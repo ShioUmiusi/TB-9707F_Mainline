@@ -1,0 +1,339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Fri, 1 Jan 2027 00:25:13 +0800
+Subject: [PATCH] drm/msm/dpu: split offline rotated scanout through normal
+ SSPP allocation
+
+Keep the source crop in rotated scratch coordinates. Let the normal stage allocator choose multirect or a second scaler and validate each pipe independently. Preserve the single offline job per CRTC.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c     |  77 ++++++----
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c | 132 ++----------------
+ drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h |   7 +-
+ 3 files changed, 63 insertions(+), 153 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index 096a19461..1bcb622ad 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -754,6 +754,7 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
+ 	struct dpu_kms *kms = _dpu_plane_get_kms(&pdpu->base);
+ 	int ret;
+ 	const struct msm_format *fmt;
++	bool offline = to_dpu_plane_state(new_plane_state)->needs_rotate;
+ 	uint32_t supported_rotations;
+ 	const struct dpu_sspp_cfg *pipe_hw_caps;
+ 	const struct dpu_sspp_sub_blks *sblk;
+@@ -765,12 +766,18 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
+ 	 * We already have verified scaling against platform limitations.
+ 	 * Now check if the SSPP supports scaling at all.
+ 	 */
+-	if (!(sblk->scaler_blk.len && pipe->sspp->ops.setup_scaler) &&
+-	    ((drm_rect_width(&new_plane_state->src) >> 16 !=
+-	      drm_rect_width(&new_plane_state->dst)) ||
+-	     (drm_rect_height(&new_plane_state->src) >> 16 !=
+-	      drm_rect_height(&new_plane_state->dst))))
+-		return -ERANGE;
++	if (!(sblk->scaler_blk.len && pipe->sspp->ops.setup_scaler)) {
++		if (offline) {
++			if (drm_rect_width(&pipe_cfg->src_rect) != drm_rect_width(&pipe_cfg->dst_rect) ||
++			    drm_rect_height(&pipe_cfg->src_rect) != drm_rect_height(&pipe_cfg->dst_rect))
++				return -ERANGE;
++		} else if ((drm_rect_width(&new_plane_state->src) >> 16 !=
++			    drm_rect_width(&new_plane_state->dst)) ||
++			   (drm_rect_height(&new_plane_state->src) >> 16 !=
++			    drm_rect_height(&new_plane_state->dst))) {
++			return -ERANGE;
++		}
++	}
+ 
+ 	fmt = msm_framebuffer_format(new_plane_state->fb);
+ 
+@@ -779,8 +786,8 @@ static int dpu_plane_atomic_check_pipe(struct dpu_plane *pdpu,
+ 	if (pipe_hw_caps->features & BIT(DPU_SSPP_INLINE_ROTATION))
+ 		supported_rotations |= DRM_MODE_ROTATE_90;
+ 
+-	pipe_cfg->rotation = drm_rotation_simplify(new_plane_state->rotation,
+-						   supported_rotations);
++	pipe_cfg->rotation = offline ? DRM_MODE_ROTATE_0 :
++		drm_rotation_simplify(new_plane_state->rotation, supported_rotations);
+ 
+ 	min_src_size = MSM_FORMAT_IS_YUV(fmt) ? 2 : 1;
+ 
+@@ -942,11 +949,21 @@ static int dpu_plane_split(struct drm_plane *plane,
+ 		pipe_cfg = &pstate->pipe_cfg[cfg_idx];
+ 		r_pipe_cfg = &pstate->pipe_cfg[cfg_idx + 1];
+ 
+-		drm_rect_fp_to_int(&pipe_cfg->src_rect, &new_plane_state->src);
++		if (pstate->needs_rotate) {
++			struct drm_rect src = new_plane_state->src;
+ 
+-		drm_rect_rotate(&pipe_cfg->src_rect,
+-				new_plane_state->fb->width, new_plane_state->fb->height,
+-				new_plane_state->rotation);
++			/* Rotate the clipped 16.16 crop before dropping fractions. */
++			drm_rect_rotate(&src, new_plane_state->fb->width << 16,
++					new_plane_state->fb->height << 16,
++					new_plane_state->rotation);
++			drm_rect_fp_to_int(&pipe_cfg->src_rect, &src);
++			pipe_cfg->rotation = DRM_MODE_ROTATE_0;
++			r_pipe_cfg->rotation = DRM_MODE_ROTATE_0;
++		} else {
++			drm_rect_fp_to_int(&pipe_cfg->src_rect, &new_plane_state->src);
++			drm_rect_rotate(&pipe_cfg->src_rect, new_plane_state->fb->width,
++					new_plane_state->fb->height, new_plane_state->rotation);
++		}
+ 
+ 		pipe_cfg->dst_rect = new_plane_state->dst;
+ 
+@@ -1002,6 +1019,10 @@ static int dpu_plane_split(struct drm_plane *plane,
+ 			memset(r_pipe_cfg, 0, sizeof(struct dpu_sw_pipe_cfg));
+ 		}
+ 
++		/* Both rectangles read the same scratch layout in output coordinates. */
++		if (pstate->needs_rotate)
++			continue;
++
+ 		drm_rect_rotate_inv(&pipe_cfg->src_rect,
+ 				    new_plane_state->fb->width,
+ 				    new_plane_state->fb->height,
+@@ -1233,6 +1254,7 @@ static int dpu_plane_atomic_check(struct drm_plane *plane,
+ 	 * plane than the one used previously.
+ 	 */
+ 	if (!old_plane_state || !old_plane_state->fb ||
++	    old_plane_state->rotation != plane_state->rotation ||
+ 	    old_plane_state->src_w != plane_state->src_w ||
+ 	    old_plane_state->src_h != plane_state->src_h ||
+ 	    old_plane_state->crtc_w != plane_state->crtc_w ||
+@@ -1309,17 +1331,9 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 	if (!plane_state->fb)
+ 		return -EINVAL;
+ 
+-	pstate->needs_rotate = false;
+-	ret = dpu_plane_rot_check(plane, plane_state, crtc_state, global_state,
+-				  crtc, dpu_kms->catalog);
+-	if (ret < 0)
++	ret = dpu_plane_rot_check(plane, plane_state);
++	if (ret)
+ 		return ret;
+-	if (ret) {
+-		if (_dpu_plane_calc_clk(&crtc_state->mode, &pstate->pipe_cfg[0]) >
+-		    dpu_kms->perf.max_core_clk_rate)
+-			return -E2BIG;
+-		return 0;
+-	}
+ 
+ 	ret = dpu_plane_split(plane, plane_state, crtc_state);
+ 	if (ret)
+@@ -1327,12 +1341,22 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 
+ 	fmt = msm_framebuffer_format(plane_state->fb);
+ 	reqs.yuv = MSM_FORMAT_IS_YUV(fmt);
+-	reqs.scale = (plane_state->src_w >> 16 != plane_state->crtc_w) ||
+-		(plane_state->src_h >> 16 != plane_state->crtc_h);
+-
+-	reqs.rot90 = drm_rotation_90_or_270(plane_state->rotation);
++	if (pstate->needs_rotate) {
++		reqs.scale = (plane_state->src_h >> 16 != plane_state->crtc_w) ||
++			     (plane_state->src_w >> 16 != plane_state->crtc_h);
++		reqs.rot90 = false;
++	} else {
++		reqs.scale = (plane_state->src_w >> 16 != plane_state->crtc_w) ||
++			     (plane_state->src_h >> 16 != plane_state->crtc_h);
++		reqs.rot90 = drm_rotation_90_or_270(plane_state->rotation);
++	}
+ 
+ 	for (i = 0; i < STAGES_PER_PLANE; i++) {
++		/* Allow parallel fetch within a rotated plane, never across planes. */
++		if (pstate->needs_rotate) {
++			prev_adjacent_plane_state[i] = NULL;
++			goto assign;
++		}
+ 		if (prev_adjacent_pstate[i] &&
+ 		    dpu_plane_try_multirect_shared(pstate, prev_adjacent_pstate[i], fmt,
+ 						   dpu_kms->catalog->caps->max_linewidth,
+@@ -1342,6 +1366,7 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 		if (dpu_plane_get_single_pipe_in_stage(pstate, &pipe, &pipe_cfg, i))
+ 			prev_adjacent_plane_state[i] = plane_state;
+ 
++assign:
+ 		pipe = &pstate->pipe[i * PIPES_PER_STAGE];
+ 		pipe_cfg = &pstate->pipe_cfg[i * PIPES_PER_STAGE];
+ 		ret = dpu_plane_assign_resource_in_stage(pipe, pipe_cfg,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
+index 15e41b4f7..3c332ce55 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.c
+@@ -21,9 +21,6 @@
+ #include "dpu_plane_rot.h"
+ #include "dpu_rm.h"
+ 
+-#define MAX_UPSCALE_RATIO	20
+-#define MAX_DOWNSCALE_RATIO	4
+-
+ struct dpu_plane_rot_bufs {
+ 	struct kref ref;
+ 	struct drm_gpuvm *vm;
+@@ -141,134 +138,27 @@ static int dpu_plane_rot_alloc(struct drm_plane *plane,
+ 	return ret;
+ }
+ 
+-static int dpu_plane_rot_check_geometry(struct drm_plane_state *new_plane_state,
+-					const struct drm_crtc_state *crtc_state,
+-					const struct dpu_mdss_cfg *catalog)
++/*
++ * Offline rotation produces one full, already oriented scratch framebuffer.
++ * Leave clipping, splitting and SSPP assignment to the common plane path.
++ */
++int dpu_plane_rot_check(struct drm_plane *plane, struct drm_plane_state *state)
+ {
+-	struct dpu_plane_state *pstate = to_dpu_plane_state(new_plane_state);
+-	struct drm_framebuffer *fb = new_plane_state->fb;
+-	struct dpu_sw_pipe_cfg *pipe_cfg = &pstate->pipe_cfg[0];
+-	struct dpu_sw_pipe_cfg *r_pipe_cfg = &pstate->pipe_cfg[1];
+-	struct dpu_hw_sspp *sspp = pstate->pipe[0].sspp;
+-	const struct dpu_sspp_sub_blks *sblk = sspp->cap->sblk;
+-	int min_scale = FRAC_16_16(1, MAX_UPSCALE_RATIO);
+-	int max_scale = MAX_DOWNSCALE_RATIO << 16;
+-	u32 rot_w = fb->height;
+-	u32 linewidth;
+-	struct drm_rect src;
+-	int ret;
+-
+-	ret = drm_atomic_helper_check_plane_state(new_plane_state, crtc_state,
+-						  min_scale, max_scale, true, true);
+-	if (ret)
+-		return ret;
++	struct dpu_kms *kms = dpu_plane_rot_kms(plane);
++	struct dpu_plane_state *pstate = to_dpu_plane_state(state);
+ 
+-	if (!new_plane_state->visible)
++	pstate->needs_rotate = false;
++	if (IS_ERR_OR_NULL(kms->rotator) || !drm_rotation_90_or_270(state->rotation))
+ 		return 0;
+-
+-	pstate->stage = DPU_STAGE_0 + pstate->base.normalized_zpos;
+-	if (pstate->stage >= catalog->caps->max_mixer_blendstages) {
+-		DPU_ERROR("> %d plane stages assigned\n",
+-			  catalog->caps->max_mixer_blendstages - DPU_STAGE_0);
++	if (!dpu_plane_rot_needed(kms, state))
+ 		return -EINVAL;
+-	}
+-
+-	if (rot_w > catalog->caps->max_linewidth) {
+-		pr_info_ratelimited("dpu rotator: reject - rot_w %u > linewidth %u\n",
+-				    rot_w, catalog->caps->max_linewidth);
++	if (state->fb->height > kms->catalog->caps->max_linewidth)
+ 		return -E2BIG;
+-	}
+-
+-	/*
+-	 * The rotator turns the whole framebuffer; the pipe fetches the part of
+-	 * the turned buffer the plane shows, which is the clipped source turned
+-	 * the same way. Fetching all of it into a clipped destination squeezed a
+-	 * plane at the screen's edge, and its fetch bandwidth failed the
+-	 * performance check.
+-	 */
+-	src = new_plane_state->src;
+-	drm_rect_rotate(&src, fb->width << 16, fb->height << 16,
+-			new_plane_state->rotation);
+-	drm_rect_fp_to_int(&pipe_cfg->src_rect, &src);
+-	pipe_cfg->dst_rect = new_plane_state->dst;
+-	pipe_cfg->rotation = 0;
+-
+-	if (!(sblk->scaler_blk.len && sspp->ops.setup_scaler) &&
+-	    (drm_rect_width(&pipe_cfg->src_rect) != drm_rect_width(&pipe_cfg->dst_rect) ||
+-	     drm_rect_height(&pipe_cfg->src_rect) != drm_rect_height(&pipe_cfg->dst_rect))) {
+-		pr_info_ratelimited("dpu rotator: reject - non-scaler " DRM_RECT_FMT " != dst " DRM_RECT_FMT "\n",
+-				    DRM_RECT_ARG(&pipe_cfg->src_rect),
+-				    DRM_RECT_ARG(&pipe_cfg->dst_rect));
+-		return -ERANGE;
+-	}
+-
+-	/* one pipe fetches it; a scaled fetch may have a narrower limit */
+-	linewidth = catalog->caps->max_linewidth;
+-	if (catalog->caps->max_linewidth_scaling &&
+-	    (drm_rect_width(&pipe_cfg->src_rect) != drm_rect_width(&pipe_cfg->dst_rect) ||
+-	     drm_rect_height(&pipe_cfg->src_rect) != drm_rect_height(&pipe_cfg->dst_rect)))
+-		linewidth = min(linewidth, catalog->caps->max_linewidth_scaling);
+-	if (drm_rect_width(&pipe_cfg->src_rect) > linewidth)
+-		return -E2BIG;
+-
+-	memset(r_pipe_cfg, 0, sizeof(*r_pipe_cfg));
+-
+-	ret = dpu_format_populate_plane_sizes(fb, &pstate->layout);
+-	if (ret)
+-		return ret;
+ 
+-	pstate->pipe[0].multirect_index = DPU_SSPP_RECT_SOLO;
+-	pstate->pipe[0].multirect_mode = DPU_SSPP_MULTIRECT_NONE;
+-	pstate->pipe[1].sspp = NULL;
+-
+-	pstate->needs_qos_remap = drm_atomic_crtc_needs_modeset(crtc_state);
+ 	pstate->needs_rotate = true;
+ 	return 0;
+ }
+ 
+-int dpu_plane_rot_check(struct drm_plane *plane,
+-			struct drm_plane_state *plane_state,
+-			const struct drm_crtc_state *crtc_state,
+-			struct dpu_global_state *global_state,
+-			struct drm_crtc *crtc,
+-			const struct dpu_mdss_cfg *catalog)
+-{
+-	struct dpu_kms *dpu_kms = dpu_plane_rot_kms(plane);
+-	struct dpu_plane_state *pstate = to_dpu_plane_state(plane_state);
+-	struct dpu_rm_sspp_requirements reqs = {};
+-	int ret;
+-
+-	/*
+-	 * No offline rotator: leave 90/270 to the SSPP inline rotator, which
+-	 * the normal path already validates. Without this every rotated plane
+-	 * on an inline-rotation SoC is refused below.
+-	 */
+-	if (IS_ERR_OR_NULL(dpu_kms->rotator))
+-		return 0;
+-	if (!crtc_state)
+-		return 0;
+-	if (!dpu_plane_rot_needed(dpu_kms, plane_state))
+-		return (plane_state->rotation & (DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270)) ? -EINVAL : 0;
+-
+-	/*
+-	 * Scaled when the turned source and the CRTC rect differ in size. The
+-	 * dst rect is not clipped for this commit yet, and clipping keeps the
+-	 * scale, so a plane at the screen's edge needs no scaler for it.
+-	 */
+-	reqs.yuv = false;
+-	reqs.scale = (plane_state->src_h >> 16 != plane_state->crtc_w) ||
+-		     (plane_state->src_w >> 16 != plane_state->crtc_h);
+-	reqs.rot90 = false;
+-	pstate->pipe[0].sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state,
+-						   crtc, &reqs);
+-	if (!pstate->pipe[0].sspp)
+-		return -EINVAL;
+-
+-	ret = dpu_plane_rot_check_geometry(plane_state, crtc_state, catalog);
+-
+-	return ret ? ret : 1;
+-}
+-
+ int dpu_plane_rot_prepare(struct drm_plane *plane,
+ 			  struct drm_plane_state *new_state)
+ {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
+index c8b2ebf3c..6b3a5dc95 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane_rot.h
+@@ -18,12 +18,7 @@ struct dpu_plane_rot_bufs;
+ void dpu_plane_rot_bufs_get(struct dpu_plane_rot_bufs *bufs);
+ void dpu_plane_rot_bufs_put(struct dpu_plane_rot_bufs *bufs);
+ 
+-int dpu_plane_rot_check(struct drm_plane *plane,
+-			struct drm_plane_state *plane_state,
+-			const struct drm_crtc_state *crtc_state,
+-			struct dpu_global_state *global_state,
+-			struct drm_crtc *crtc,
+-			const struct dpu_mdss_cfg *catalog);
++int dpu_plane_rot_check(struct drm_plane *plane, struct drm_plane_state *state);
+ 
+ int dpu_plane_rot_prepare(struct drm_plane *plane,
+ 			  struct drm_plane_state *new_state);
