@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Thu, 31 Dec 2026 19:03:11 +0800
+Subject: [PATCH] drm/msm/dpu: wait for completed rotation on the TB-9707F 120
+ Hz panel
+
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
+index c84d36eee..4268c4c70 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_rotator.c
+@@ -297,7 +297,7 @@ module_param(dpu_rot_clk_mhz, uint, 0644);
+ MODULE_PARM_DESC(dpu_rot_clk_mhz,
+ 		 "rotator clock in MHz for a job that can't race the scanout (0: fastest OPP, or the DPU core clock without an OPP table)");
+ 
+-static bool dpu_rot_race = true;
++static bool dpu_rot_race; /* Wait for completed output on the TB-9707F 120 Hz panel. */
+ module_param(dpu_rot_race, bool, 0644);
+ MODULE_PARM_DESC(dpu_rot_race,
+ 		 "scan out a rotated frame once the rotator starts on it; it writes top down faster than the scanout, even at the lowest OPP");
