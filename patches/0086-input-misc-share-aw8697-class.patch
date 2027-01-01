@@ -11,7 +11,7 @@ Keep the fixed waveform query independent of actuator lifetime. Serialize first 
  1 file changed, 34 insertions(+), 32 deletions(-)
 
 diff --git a/drivers/input/misc/aw8697.c b/drivers/input/misc/aw8697.c
-index 8dd2f16..7d3642d 100644
+index 8dd2f16..7d3642d 100755
 --- a/drivers/input/misc/aw8697.c
 +++ b/drivers/input/misc/aw8697.c
 @@ -333,7 +333,7 @@ struct aw8697 {
