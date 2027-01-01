@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=E5=A1=A9=E6=BC=AC=E3=81=91=E3=82=A6=E3=83=9F=E3=82=A6?=
+ =?UTF-8?q?=E3=82=B7?= <i@seaslug.moe>
+Date: Fri, 1 Jan 2027 22:20:59 +0800
+Subject: [PATCH] input: misc: share AW8697 primitive duration class across
+ actuators
+
+Keep the fixed waveform query independent of actuator lifetime. Serialize first creation and last removal and count only successful registrations.
+---
+ drivers/input/misc/aw8697.c | 66 +++++++++++++++++++------------------
+ 1 file changed, 34 insertions(+), 32 deletions(-)
+
+diff --git a/drivers/input/misc/aw8697.c b/drivers/input/misc/aw8697.c
+index 8dd2f16..7d3642d 100644
+--- a/drivers/input/misc/aw8697.c
++++ b/drivers/input/misc/aw8697.c
+@@ -333,7 +333,7 @@ struct aw8697 {
+ 	u16 vmax_mv;
+ 	u16 new_gain;
+ 	u8 level;
+-	int primitive_id;	/* last primitive id queried through sysfs */
++	bool haptics_registered;
+ 	u32 ram_base_addr;
+ 	u8 ram_init;
+ 	int ram_verify_ok;
+@@ -1646,19 +1646,19 @@ static int aw8697_parse_dt(struct aw8697 *aw8697, struct device_node *np)
+  * segmented on/off vibrations; the driver serves the primitives themselves
+  * through aw8697_primitive_waveform() when the HAL plays them.
+  */
+-static struct aw8697 *aw8697_haptics_dev;
++/* Primitive durations are constant across all actuators. */
++static DEFINE_MUTEX(aw8697_haptics_lock);
++static unsigned int aw8697_haptics_users;
++static int aw8697_primitive_id;
+ static struct class *aw8697_haptics_class;
+ 
+ static ssize_t primitive_duration_show(const struct class *class,
+ 				       const struct class_attribute *attr,
+ 				       char *buf)
+ {
+-	struct aw8697 *aw8697 = aw8697_haptics_dev;
+ 	int waveform, length_ms;
+ 
+-	if (!aw8697)
+-		return -ENODEV;
+-	waveform = aw8697_primitive_waveform(aw8697->primitive_id);
++	waveform = aw8697_primitive_waveform(READ_ONCE(aw8697_primitive_id));
+ 	length_ms = waveform < 0 ? 0 : aw8697_primitive_length_ms(waveform);
+ 	return sysfs_emit(buf, "%d\n", length_ms * 1000);
+ }
+@@ -1667,53 +1667,55 @@ static ssize_t primitive_duration_store(const struct class *class,
+ 					const struct class_attribute *attr,
+ 					const char *buf, size_t count)
+ {
+-	struct aw8697 *aw8697 = aw8697_haptics_dev;
+ 	int id;
+ 
+-	if (!aw8697)
+-		return -ENODEV;
+ 	if (kstrtoint(buf, 0, &id))
+ 		return -EINVAL;
+-	aw8697->primitive_id = id;
++	WRITE_ONCE(aw8697_primitive_id, id);
+ 	return count;
+ }
+ static CLASS_ATTR_RW(primitive_duration);
+ 
+ static int aw8697_qcom_haptics_init(struct aw8697 *aw8697)
+ {
++	struct class *class;
+ 	int ret;
+ 
+-	/*
+-	 * The vibrator HAL runs as the "system" user and opens the node
+-	 * O_RDWR to write the primitive id, so the default 0644 is not
+-	 * enough; sysfs keeps the file owned by root.
+-	 */
+-	class_attr_primitive_duration.attr.mode = 0666;
+-
+-	aw8697_haptics_class = class_create("qcom-haptics");
+-	if (IS_ERR(aw8697_haptics_class))
+-		return PTR_ERR(aw8697_haptics_class);
+-
+-	ret = class_create_file(aw8697_haptics_class,
+-				&class_attr_primitive_duration);
+-	if (ret) {
+-		class_destroy(aw8697_haptics_class);
+-		aw8697_haptics_class = NULL;
+-		return ret;
++	guard(mutex)(&aw8697_haptics_lock);
++	if (!aw8697_haptics_users) {
++		class = class_create("qcom-haptics");
++		if (IS_ERR(class))
++			return PTR_ERR(class);
++
++		/* The system HAL needs O_RDWR on this root-owned file. */
++		class_attr_primitive_duration.attr.mode = 0666;
++		WRITE_ONCE(aw8697_primitive_id, 0);
++		ret = class_create_file(class, &class_attr_primitive_duration);
++		if (ret) {
++			class_destroy(class);
++			return ret;
++		}
++		aw8697_haptics_class = class;
+ 	}
+ 
+-	aw8697_haptics_dev = aw8697;
++	aw8697_haptics_users++;
++	aw8697->haptics_registered = true;
+ 	return 0;
+ }
+ 
+-static void aw8697_qcom_haptics_exit(void)
++static void aw8697_qcom_haptics_exit(struct aw8697 *aw8697)
+ {
+-	if (!aw8697_haptics_class)
++	guard(mutex)(&aw8697_haptics_lock);
++	if (!aw8697->haptics_registered)
+ 		return;
++
++	aw8697->haptics_registered = false;
++	if (--aw8697_haptics_users)
++		return;
++
+ 	class_remove_file(aw8697_haptics_class, &class_attr_primitive_duration);
+ 	class_destroy(aw8697_haptics_class);
+ 	aw8697_haptics_class = NULL;
+-	aw8697_haptics_dev = NULL;
+ }
+ 
+ static int aw8697_probe(struct i2c_client *client)
+@@ -1834,7 +1836,7 @@ static int aw8697_probe(struct i2c_client *client)
+ 
+ static void aw8697_remove(struct i2c_client *client)
+ {
+-	aw8697_qcom_haptics_exit();
++	aw8697_qcom_haptics_exit(i2c_get_clientdata(client));
+ }
+ 
+ static const struct of_device_id aw8697_of_match[] = {
+-- 
+2.51.2.windows.1
+
