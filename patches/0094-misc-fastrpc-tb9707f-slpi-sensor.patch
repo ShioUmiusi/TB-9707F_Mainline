@@ -1,0 +1,27 @@
+From cbb2f68b28f328532e6f24a66a01aacf591a713a Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sat, 2 Jan 2027 01:47:57 +0800
+Subject: [PATCH] misc: fastrpc: monitor the TB-9707F sensor PD on SLPI only
+
+The SM8250 PD mapper and ZUI service manifests put the sensor PD on
+SLPI. Drop the extra ADSP sensor lookup introduced by local patch
+0059. Keep the ADSP audio and SLPI sensor subscriptions intact.
+---
+ drivers/misc/fastrpc.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+index 473e3f885..f81d24193 100644
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -2738,7 +2738,6 @@ static void fastrpc_watch_services(struct fastrpc_channel_ctx *cctx)
+ 	switch (cctx->domain_id) {
+ 	case ADSP_DOMAIN_ID:
+ 		cctx->services[FASTRPC_AUDIO].path = "msm/adsp/audio_pd";
+-		cctx->services[FASTRPC_SENSORS].path = "msm/adsp/sensor_pd";
+ 		break;
+ 	case SDSP_DOMAIN_ID:
+ 		cctx->services[FASTRPC_SENSORS].path = "msm/slpi/sensor_pd";
+-- 
+2.43.0
+
