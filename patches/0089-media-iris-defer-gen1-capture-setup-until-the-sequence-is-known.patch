@@ -1,0 +1,273 @@
+From: shuuri-labs <61762328+shuuri-labs@users.noreply.github.com>
+Subject: [PATCH] media: iris: defer gen1 capture setup until the sequence is known
+
+V4L2 lets a stateful decoder client start the capture queue before the
+first source change, and Steam's streaming client does so: it streams
+on OUTPUT and CAPTURE back to back and queues its capture buffers once.
+On gen1 (sm8250) iris then sets up the output port and queues DPB
+buffers before the firmware has parsed a sequence header, and the
+firmware raises SYS_ERROR. Remote Play stays green.
+
+On gen1, hold capture setup in that state. Capture buffers queued
+meanwhile are kept as deferred, and the source change finishes the
+setup from a work item, since the client may never queue again. If
+setup fails, the queues are errored so the client wakes up. Stopping
+capture first returns the held buffers, and close disables the work
+before the queues are released.
+
+Gen2 firmware accepts the early setup and is unchanged.
+
+Y700 adaptation by ShioUmiusi: preserve the existing QBUF and restart
+paths, serialize cancellation and recheck both queues, first sequence
+state and allocation count. Keep automatic startup without DEC_CMD_START.
+
+Held-buffer size and session checks adapted from v2 01/26 by
+Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>.
+Link: https://lore.kernel.org/r/20261218-iris-gen1-fixes-v2-1-5eaaf1d8b652@oss.qualcomm.com
+Link: https://github.com/shuuri-labs/pocknix-os/blob/97ee6429d6e68f82d10309aeae390b9d2fa4a220/kernel/common/patches/1088-media-iris-defer-gen1-capture-setup-until-the-sequence-is-known.patch
+---
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+index d704e97c1..bf75c2bd0 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1.c
+@@ -500,6 +500,7 @@ static const u32 sm8250_enc_ip_int_buf_tbl[] = {
+ 
+ const struct iris_firmware_data iris_hfi_gen1_data = {
+ 	.init_hfi_ops = &iris_hfi_gen1_sys_ops_init,
++	.defer_capture_until_seq = true,
+ 
+ 	.inst_fw_caps_dec = inst_fw_cap_sm8250_dec,
+ 	.inst_fw_caps_dec_size = ARRAY_SIZE(inst_fw_cap_sm8250_dec),
+diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/platform/qcom/iris/iris_instance.h
+index a770331d1..9c759abca 100644
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -6,6 +6,7 @@
+ #ifndef __IRIS_INSTANCE_H__
+ #define __IRIS_INSTANCE_H__
+ 
++#include <linux/workqueue.h>
+ #include <media/v4l2-ctrls.h>
+ 
+ #include "iris_buffer.h"
+@@ -67,6 +68,9 @@ enum iris_fmt_type_cap {
+  * @metadata_idx: index for metadata buffer
+  * @codec: codec type
+  * @last_buffer_dequeued: a flag to indicate that last buffer is sent by driver
++ * @seq_seen: firmware has reported the sequence since input streaming started
++ * @capture_deferred: capture is streaming but not yet set up in firmware
++ * @deferred_capture_work: sets up a deferred capture once the sequence is known
+  * @last_buf_ns: start time of received input buffer for current one second FPS window
+  * @frame_counter: input buffer counter for current one second FPS window
+  * @frame_rate: frame rate of current instance
+@@ -114,6 +118,9 @@ struct iris_inst {
+ 	u32				metadata_idx;
+ 	u32				codec;
+ 	bool				last_buffer_dequeued;
++	bool				seq_seen;
++	bool				capture_deferred;
++	struct work_struct		deferred_capture_work;
+ 	u64				last_buf_ns;
+ 	u32				frame_counter;
+ 	u32				frame_rate;
+diff --git a/drivers/media/platform/qcom/iris/iris_platform_common.h b/drivers/media/platform/qcom/iris/iris_platform_common.h
+index 38a11f512..0718163d0 100644
+--- a/drivers/media/platform/qcom/iris/iris_platform_common.h
++++ b/drivers/media/platform/qcom/iris/iris_platform_common.h
+@@ -243,6 +243,8 @@ enum platform_pm_domain_type {
+ 
+ struct iris_firmware_data {
+ 	void (*init_hfi_ops)(struct iris_core *core);
++	/* firmware cannot take output port setup before it has parsed a sequence header */
++	bool defer_capture_until_seq;
+ 
+ 	u32 core_arch;
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platform/qcom/iris/iris_vb2.c
+index a2ea2d67f..63815635e 100644
+--- a/drivers/media/platform/qcom/iris/iris_vb2.c
++++ b/drivers/media/platform/qcom/iris/iris_vb2.c
+@@ -49,7 +49,7 @@ static int iris_check_resolution_supported(struct iris_inst *inst)
+ 	return 0;
+ }
+ 
+-static int iris_check_session_supported(struct iris_inst *inst)
++int iris_check_session_supported(struct iris_inst *inst)
+ {
+ 	struct iris_core *core = inst->core;
+ 	struct iris_inst *instance = NULL;
+@@ -231,11 +231,21 @@ void iris_vb2_stop_streaming(struct vb2_queue *q)
+ 
+ 	inst = vb2_get_drv_priv(q);
+ 
+-	if (V4L2_TYPE_IS_CAPTURE(q->type) && inst->state == IRIS_INST_INIT)
+-		return;
+-
+ 	mutex_lock(&inst->lock);
+ 
++	if (V4L2_TYPE_IS_CAPTURE(q->type)) {
++		if (inst->capture_deferred) {
++			inst->capture_deferred = false;
++			goto exit;
++		}
++		if (inst->state == IRIS_INST_INIT) {
++			mutex_unlock(&inst->lock);
++			return;
++		}
++	} else if (V4L2_TYPE_IS_OUTPUT(q->type)) {
++		inst->seq_seen = false;
++	}
++
+ 	if (!V4L2_TYPE_IS_OUTPUT(q->type) &&
+ 	    !V4L2_TYPE_IS_CAPTURE(q->type))
+ 		goto exit;
+diff --git a/drivers/media/platform/qcom/iris/iris_vb2.h b/drivers/media/platform/qcom/iris/iris_vb2.h
+index a88565fdd..0c9628a5d 100644
+--- a/drivers/media/platform/qcom/iris/iris_vb2.h
++++ b/drivers/media/platform/qcom/iris/iris_vb2.h
+@@ -6,6 +6,9 @@
+ #ifndef __IRIS_VB2_H__
+ #define __IRIS_VB2_H__
+ 
++struct iris_inst;
++
++int iris_check_session_supported(struct iris_inst *inst);
+ int iris_vb2_buf_init(struct vb2_buffer *vb2);
+ int iris_vb2_queue_setup(struct vb2_queue *q,
+ 			 unsigned int *num_buffers, unsigned int *num_planes,
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index a3f9ed95c..c7edf17e1 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -11,11 +11,63 @@
+ #include "iris_ctrls.h"
+ #include "iris_instance.h"
+ #include "iris_power.h"
++#include "iris_vb2.h"
+ #include "iris_vdec.h"
+ #include "iris_vpu_buffer.h"
+ 
+ #define DEFAULT_CODEC_ALIGNMENT 16
+ 
++static bool iris_vdec_held_buffers_fit(struct iris_inst *inst)
++{
++	u32 size = inst->fmt_dst->fmt.pix_mp.plane_fmt[0].sizeimage;
++	struct v4l2_m2m_buffer *buffer;
++
++	if (vb2_get_num_buffers(v4l2_m2m_get_dst_vq(inst->m2m_ctx)) <
++	    inst->buffers[BUF_OUTPUT].min_count)
++		return false;
++
++	v4l2_m2m_for_each_dst_buf(inst->m2m_ctx, buffer)
++		if (vb2_plane_size(&buffer->vb.vb2_buf, 0) < size)
++			return false;
++
++	return true;
++}
++
++static void iris_vdec_deferred_capture_work(struct work_struct *work)
++{
++	struct iris_inst *inst = container_of(work, struct iris_inst, deferred_capture_work);
++	int ret;
++
++	/* ctx_q_lock is the queues' lock, so STREAMON/STREAMOFF cannot interleave */
++	mutex_lock(&inst->ctx_q_lock);
++	mutex_lock(&inst->lock);
++	if (!inst->capture_deferred || !inst->seq_seen ||
++	    !vb2_is_streaming(v4l2_m2m_get_src_vq(inst->m2m_ctx)) ||
++	    !vb2_is_streaming(v4l2_m2m_get_dst_vq(inst->m2m_ctx)))
++		goto unlock;
++
++	if (inst->state != IRIS_INST_INPUT_STREAMING ||
++	    !(inst->sub_state & IRIS_INST_SUB_FIRST_IPSC) ||
++	    !iris_vdec_held_buffers_fit(inst) || iris_check_session_supported(inst)) {
++		iris_vb2_queue_error(inst);
++		goto unlock;
++	}
++
++	inst->capture_deferred = false;
++	ret = iris_vdec_streamon_output(inst);
++	if (!ret)
++		ret = iris_queue_internal_deferred_buffers(inst, BUF_DPB);
++	if (!ret)
++		ret = iris_queue_deferred_buffers(inst, BUF_OUTPUT);
++	if (ret) {
++		iris_inst_change_state(inst, IRIS_INST_ERROR);
++		iris_vb2_queue_error(inst);
++	}
++unlock:
++	mutex_unlock(&inst->lock);
++	mutex_unlock(&inst->ctx_q_lock);
++}
++
+ int iris_vdec_inst_init(struct iris_inst *inst)
+ {
+ 	struct iris_core *core = inst->core;
+@@ -25,6 +77,7 @@ int iris_vdec_inst_init(struct iris_inst *inst)
+ 	inst->fmt_dst = kzalloc_obj(*inst->fmt_dst);
+ 
+ 	inst->fw_min_count = 0;
++	INIT_WORK(&inst->deferred_capture_work, iris_vdec_deferred_capture_work);
+ 
+ 	f = inst->fmt_src;
+ 	f->type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+@@ -353,6 +406,16 @@ void iris_vdec_src_change(struct iris_inst *inst)
+ 	if (!vb2_is_streaming(src_q))
+ 		return;
+ 
++	if (inst->core->iris_firmware_data->defer_capture_until_seq) {
++		if (inst->state == IRIS_INST_ERROR) {
++			iris_vb2_queue_error(inst);
++			return;
++		}
++		inst->seq_seen = true;
++		if (inst->capture_deferred)
++			schedule_work(&inst->deferred_capture_work);
++	}
++
+ 	event.type = V4L2_EVENT_SOURCE_CHANGE;
+ 	event.u.src_change.changes = V4L2_EVENT_SRC_CH_RESOLUTION;
+ 	v4l2_event_queue_fh(&inst->fh, &event);
+@@ -362,6 +425,9 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
+ {
+ 	int ret;
+ 
++	if (inst->state == IRIS_INST_INIT)
++		inst->seq_seen = false;
++
+ 	ret = iris_set_properties(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+ 	if (ret)
+ 		return ret;
+@@ -394,6 +460,18 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+ 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
+ 	int ret;
+ 
++	/*
++	 * Clients may start capture before the first source change. Gen1 firmware
++	 * crashes when the output port is set up that early, so hold the setup until
++	 * the sequence is known; iris_vdec_deferred_capture_work() finishes it.
++	 */
++	if (inst->core->iris_firmware_data->defer_capture_until_seq &&
++	    (inst->state == IRIS_INST_INIT ||
++	     (inst->state == IRIS_INST_INPUT_STREAMING && !inst->seq_seen))) {
++		inst->capture_deferred = true;
++		return 0;
++	}
++
+ 	ret = hfi_ops->session_set_config_params(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+ 	if (ret)
+ 		return ret;
+diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
+index a8fd5522b..b2369d8bf 100644
+--- a/drivers/media/platform/qcom/iris/iris_vidc.c
++++ b/drivers/media/platform/qcom/iris/iris_vidc.c
+@@ -290,6 +290,9 @@ int iris_close(struct file *filp)
+ {
+ 	struct iris_inst *inst = iris_get_inst(filp);
+ 
++	/* a source change can still queue it while the queues are released below */
++	if (inst->domain == DECODER)
++		disable_work_sync(&inst->deferred_capture_work);
+ 	v4l2_ctrl_handler_free(&inst->ctrl_handler);
+ 	v4l2_m2m_ctx_release(inst->m2m_ctx);
+ 	v4l2_m2m_release(inst->m2m_dev);
