@@ -1,0 +1,49 @@
+From ad6be8f58d5b30aa51ba53f44d76737019e55726 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sat, 2 Jan 2027 01:47:56 +0800
+Subject: [PATCH] misc: fastrpc: set the DMA mask before attaching reserved
+ memory
+
+The coherent pool is checked against the device DMA limit at attach
+time. Set the existing 32-bit mask first and propagate any failure
+before allocating channel resources.
+
+Adapted from the mask ordering change by Jialin Yang in [PATCH v4 1/2]
+misc: fastrpc: allocate reusable CMA heap before SCM assign.
+Keep the local dma_coerce helper and fixed no-map heap. This does not
+import the CMA allocation or warm reboot changes.
+
+Original-author: Jialin Yang <zeshimengxin71453@gmail.com>
+Link: https://lore.kernel.org/r/20261222-fastrpc-reusable-cma-v4-1-061ab02e6c56@gmail.com/
+---
+ drivers/misc/fastrpc.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+index 4e0a79d7c..473e3f885 100644
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -3139,6 +3139,10 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
+ 		return -EINVAL;
+ 	}
+ 
++	err = dma_coerce_mask_and_coherent(rdev, DMA_BIT_MASK(32));
++	if (err)
++		return err;
++
+ 	if (devm_of_reserved_mem_device_init(rdev))
+ 		dev_dbg(rdev, "no reserved DMA memory for FASTRPC\n");
+ 
+@@ -3192,9 +3196,6 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
+ 		goto err_release_heap;
+ 	}
+ 
+-	err = dma_coerce_mask_and_coherent(rdev, DMA_BIT_MASK(32));
+-	if (err)
+-		goto err_release_heap;
+ 	dev_set_drvdata(rdev, data);
+ 
+ 	err = fastrpc_cb_devices_create(rpdev);
+-- 
+2.43.0
+
