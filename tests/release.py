@@ -21,7 +21,7 @@ def output(*args):
 
 patches = sorted((root / 'patches').glob('*.patch'))
 check([int(p.name[:4]) for p in patches] ==
-      [i for i in range(1, 86) if i not in (4, 15, 19)], 'Unexpected series')
+      [i for i in range(1, 88) if i not in (4, 15, 19)], 'Unexpected series')
 private = re.compile(rb'(?i)\bHA1[A-Z0-9]{5}\b|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}'
                      rb'|androidboot\.serialno=|/mnt/[cd]/|/home/[^ /]+/|[a-z]:\\users\\')
 for name in output('git', 'ls-files', '-z').strip('\0').split('\0'):
@@ -59,6 +59,12 @@ with tempfile.TemporaryDirectory() as tmp:
     merged = Path(tmp) / 'merged.dtb'
     subprocess.run(['fdtoverlay', '-i', dtb, '-o', merged, b / 'board.dtbo'], check=True)
     output('fdtget', merged, '/soc', 'lenovo,abl-dtbo-applied')
+    pmics = set(output('fdtget', '-l', merged, '/soc/spmi@c440000').split())
+    check({f'pmic@{i}' for i in range(6)} <= pmics and
+          not pmics.intersection({'pmic@a', 'pmic@b'}), 'Unexpected board PMICs')
+    banks = set(output('fdtget', '-l', merged, '/soc/rsc@18200000').split())
+    check({'regulators-0', 'regulators-1'} <= banks and 'regulators-2' not in banks,
+          'Unexpected board RPMh regulator banks')
     rotator = output('fdtget', merged, '/__symbols__', 'sde_rotator')
     check(output('fdtget', merged, rotator, 'compatible') == 'qcom,sm8250-sde-rotator',
           'Offline rotator missing')
