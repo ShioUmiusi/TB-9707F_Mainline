@@ -21,7 +21,7 @@ def output(*args):
 
 patches = sorted((root / 'patches').glob('*.patch'))
 check([int(p.name[:4]) for p in patches] ==
-      [i for i in range(1, 90) if i not in (4, 15, 19)], 'Unexpected series')
+      [i for i in range(1, 91) if i not in (4, 15, 19)], 'Unexpected series')
 private = re.compile(rb'(?i)\bHA1[A-Z0-9]{5}\b|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}'
                      rb'|androidboot\.serialno=|/mnt/[cd]/|/home/[^ /]+/|[a-z]:\\users\\')
 for name in output('git', 'ls-files', '-z').strip('\0').split('\0'):
