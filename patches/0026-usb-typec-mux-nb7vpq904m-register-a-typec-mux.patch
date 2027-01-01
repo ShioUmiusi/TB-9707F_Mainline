@@ -13,6 +13,7 @@ typec state to next mux for ptn36502 & nb7vpq904m retimers" (2024-06)
 with the same goal through a different, unmerged mechanism.  This is an
 independent implementation kept for this board.
 
+Link: https://lkml.indiana.edu/2406.0/06645.html
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 

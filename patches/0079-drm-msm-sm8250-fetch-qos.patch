@@ -38,6 +38,9 @@ Pocket Max 2026-09-28 across 12 capture reps: 0 underruns, danger status
 
 Authored by sunshineinabox <aqemail@gmail.com>, three separate patches
 squashed into one because they move as a unit. Never posted.
+
+Link: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0380-drm-msm-dpu-sm8250-fetch-qos-fixes.patch
+Link: https://github.com/armada-os/armada/blob/e73133fba4cc9b6b7e17d021875df5eb6b8badf6/packages/kernel/patches/0109-drm-msm-dpu-sm8250-fetch-qos-fixes.patch
 ---
  .../msm/disp/dpu1/catalog/dpu_6_0_sm8250.h    |  7 ++++--
  .../msm/disp/dpu1/catalog/dpu_6_3_sm6115.h    |  5 +++-

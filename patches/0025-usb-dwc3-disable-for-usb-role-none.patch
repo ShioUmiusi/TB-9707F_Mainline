@@ -1,4 +1,5 @@
 From: John Keeping <jkeeping@inmusicbrands.com>
+Date: Thu, 10 Jul 2025 16:22:49 +0100
 Subject: [RFC/PATCH 1/2] usb: dwc3: disable for USB_ROLE_NONE
 
 [EXTERNAL PRIOR ART - external-carried for build; author John Keeping <jkeeping@inmusicbrands.com> (2025-07-10 RFC); NOT our upstream submission]
@@ -8,6 +9,7 @@ cable direction changes, but not while DWC3 is using the connection.
 Passing USB_ROLE_NONE through to __dwc3_set_mode() lets dwc3 disable
 the current mode instead of forcing the default role.
 
+Link: https://lore.kernel.org/r/20250710152252.2532020-2-jkeeping@inmusicbrands.com
 Signed-off-by: John Keeping <jkeeping@inmusicbrands.com>
 ---
  drivers/usb/dwc3/core.c | 3 ---

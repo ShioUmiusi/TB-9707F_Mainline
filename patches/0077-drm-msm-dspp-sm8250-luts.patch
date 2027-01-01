@@ -25,6 +25,7 @@ Neither block has a second bank, so a table rewritten while it is enabled
 can show one frame mixing old and new values.
 
 TB-9707F port: Apply before the rotator header is introduced.
+Link: https://github.com/shuuri-labs/pocknix-os/blob/2b7db9dd1d1c82f920279257c64a845b940bf105/kernel/sm8250/patches/30-sm8250/1125-drm-msm-dpu-sm8250-dspp-igc-and-3d-gamut.patch
 Source-patch: 1125-drm-msm-dpu-sm8250-dspp-igc-and-3d-gamut.patch
 ---
  .../msm/disp/dpu1/catalog/dpu_6_0_sm8250.h    |   8 +-

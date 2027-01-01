@@ -12,6 +12,8 @@ Use the safe iterator, which saves the next entry before the body runs.
 
 Fixes: fe4952b5f27cca5d ("drm/msm: Convert vm locking")
 Cc: stable@vger.kernel.org
+Link: https://lore.kernel.org/r/20260916175548.2089821-1-vulab@iscas.ac.cn
+Link: https://github.com/shuuri-labs/pocknix-os/blob/81cd73ab02147b7250ef0d27876e435636c28b3e/kernel/common/patches/1133-drm-msm-fix-vm_bo-use-after-free-in-with_vm_locks.patch
 Signed-off-by: Wentao Liang <vulab@iscas.ac.cn>
 Patchwork: https://patchwork.freedesktop.org/patch/754331/
 Message-ID: <20260916175548.2089821-1-vulab@iscas.ac.cn>

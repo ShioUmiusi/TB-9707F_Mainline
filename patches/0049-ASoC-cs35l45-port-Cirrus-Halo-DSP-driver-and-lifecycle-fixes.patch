@@ -4,8 +4,15 @@ Date: Fri, 25 Dec 2026 00:19:29 +0800
 Subject: [PATCH] ASoC: cs35l45: port Cirrus Halo DSP speaker protection driver
  and lifecycle fixes
 
-Port the Cirrus Logic CS35L45 Halo DSP driver (based on CirrusLogic/linux-drivers commit 2edc3abcd) for dual-speaker protection on TB-9707F, including mailbox/global-error handling, hibernate entry and wake pre/postflight, component remove teardown, system_dfl_wq migration, and flushing dsp_pmd_work before clearing GLOBAL_EN.
+Adapt the Cirrus Logic CS35L45 Halo DSP driver by James Schulman
+<james.schulman@cirrus.com> and the Cirrus Logic contributors for
+dual-speaker protection on TB-9707F.
 
+The port handles mailbox and global errors, hibernate entry and wake
+checks, component removal and system_dfl_wq migration. It flushes
+dsp_pmd_work before clearing GLOBAL_EN.
+
+Link: https://github.com/CirrusLogic/linux-drivers/commit/2edc3abcd109a4aa46ba72f73e759d3dce853b94
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  include/sound/cs35l45.h           |  490 ++++

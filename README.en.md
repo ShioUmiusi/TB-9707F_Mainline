@@ -19,11 +19,16 @@ Mainline Linux kernel port for **Lenovo Legion Y700 (2022, TB-9707F)** with Snap
 
 Thanks to QingTin-YL, [Nioctris](https://github.com/Nioctris/legion-y700-g1-linux) and no7749 for testing. Nioctris contributed the ABL handoff design, A650 BCM table and Iris groundwork.
 
-- GPU / DSPP / DPU — [Pocknix](https://github.com/shuuri-labs/pocknix-os), [Armada](https://github.com/armada-os/armada), [RetroForge](https://github.com/retroforge-linux/os-build), Rob Clark, Wentao Liang, Akhil P Oommen, shuuri-labs, sunshineinabox, Philippe Simons, virtudude, ShioUmiusi
+- GPU / DSPP / DPU — [Pocknix](https://github.com/shuuri-labs/pocknix-os), [Armada](https://github.com/armada-os/armada), [RetroForge](https://github.com/retroforge-linux/os-build), Rob Clark, Wentao Liang, Akhil P Oommen, Jie Zhang, shuuri-labs, sunshineinabox, Philippe Simons, virtudude, ShioUmiusi
 - USB / Type-C — Chaz Bailey, John Keeping, Neil Armstrong, Vladislav
-- ASoC / DSP — [Cirrus Logic](https://github.com/CirrusLogic/linux-drivers), Val Packett, Tyler Baker
-- SCM — Ramon Jesus Miranda
-- NT36523 / GT97xx / LED / PMIC — Armada, Zhi Mao, Awinic, Linux pmi8998, Xiaomi elish
+- ASoC / DSP — [Cirrus Logic](https://github.com/CirrusLogic/linux-drivers), James Schulman, Val Packett, Tyler Baker
+- SCM / UFS — Ramon Jesus Miranda, Nitin Rawat
+- FastRPC — Shawn Guo, Loïc Minier
+- Iris / GT97xx — Neil Armstrong, Zhi Mao
+- NT36523 — Novatek, [enij90](https://github.com/enij90/armada-tb321fu), GUF296, Armada
+- AW8697 / LED — AWINIC Technology, Xiaomi elish
+- PM8150B — Teguh Sobirin, Caleb Connolly (PMI8998)
+- CLK — [Yong Zhang](https://lore.kernel.org/r/20261214-rcg-v7-v11-2-dde6d57773d9@163.com)
 
 ## Disclaimer
 

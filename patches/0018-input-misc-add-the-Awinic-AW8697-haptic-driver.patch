@@ -3,7 +3,11 @@ From: ShioUmiusi <i@seaslug.moe>
 Date: Sat, 14 Nov 2026 04:32:43 +0800
 Subject: [PATCH 18/18] input: misc: add the Awinic AW8697 haptic driver
 
-Ported from the downstream 4.19 tree. Two chips sit on i2c16 @0x5a and
+Adapt the 2021 driver by AWINIC Technology CO., LTD from the Android
+4.19 crdroid-16-xaga tree, under
+kernel/xiaomi/mt6895/drivers/input/misc/aw8697_haptic/.
+
+Two chips sit on i2c16 @0x5a and
 i2c17 @0x5b and share the reset line on tlmm gpio61, so the second node
 carries an empty share-reset marker and only the first one drives the
 line. Both load the same 196 KB RAM firmware (aw8697_haptic.bin).

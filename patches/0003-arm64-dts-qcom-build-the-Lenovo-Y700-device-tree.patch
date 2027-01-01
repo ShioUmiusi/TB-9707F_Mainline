@@ -6,7 +6,7 @@ Build the board DTB with symbols so ABL can resolve the SoC target
 in the matching board overlay. The native ABL FDT handoff follows
 Nioctris's TB-9707F boot design.
 
-Link: https://github.com/Nioctris/legion-y700-g1-linux/blob/main/docs/boot.md
+Link: https://github.com/Nioctris/legion-y700-g1-linux/blob/1bde5fca6c83bd51b1ab14c6ae6c4e2e9923e588/docs/boot.md
 
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---

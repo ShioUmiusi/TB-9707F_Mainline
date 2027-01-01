@@ -6,8 +6,9 @@ Subject: [PATCH 17/18] input: touchscreen: add the Novatek NT36523 SPI driver
 The Lenovo Legion Y700 (TB-9707F) has a Novatek NT36523W touch controller
 on SPI14 (0x880000).  This adds the driver and wires it into the build.
 
-The driver comes from the armada TB321FU tree, which is the same controller
-in a later Y700 generation, with five changes needed for this board:
+This port adapts patch 0806 by enij90 <226572015+enij90@users.noreply.github.com>
+from armada-tb321fu. That patch carries Novatek's SPI driver from
+GUF296's TB321FU-7.1.1 kernel. Five changes adapt it to this board:
 
   - Tolerate a missing reset line.  The vendor DT has no novatek,reset
     property and NVT_TOUCH_SUPPORT_HW_RST is 0, so requesting the GPIO
@@ -35,6 +36,7 @@ Verified on hardware: the controller reports fw_ver 0x25 and PID 6040,
 three fingers decode to ids 1/2/3 with status 2, and a single finger swiped
 up, right, down and left produces coordinates that follow it.
 
+Link: https://github.com/enij90/armada-tb321fu/blob/903dbdb12dfd909a89aca6ca8a90860931c9f2ad/packages/kernel/patches/0806-input-touchscreen-add-novatek-nt36523-spi-guf296.patch
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/input/touchscreen/Kconfig             |    7 +

@@ -6,6 +6,8 @@ Subject: [PATCH] drm/msm: Enable THP for GEM buffers
 More than 2x speedup on darktable benchmark which was bottlenecked on
 page allocation/pinning.
 
+Link: https://lore.kernel.org/r/20260912145922.24115-1-robin.clark@oss.qualcomm.com
+Link: https://github.com/shuuri-labs/pocknix-os/blob/81cd73ab02147b7250ef0d27876e435636c28b3e/kernel/common/patches/1131-drm-msm-enable-thp-for-gem-buffers.patch
 Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
 Patchwork: https://patchwork.freedesktop.org/patch/753009/
 Message-ID: <20260912145922.24115-1-robin.clark@oss.qualcomm.com>

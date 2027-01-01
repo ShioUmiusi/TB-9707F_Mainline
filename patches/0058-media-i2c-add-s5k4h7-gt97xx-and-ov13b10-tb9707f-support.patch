@@ -4,8 +4,12 @@ Date: Fri, 25 Dec 2026 00:56:03 +0800
 Subject: [PATCH] media: i2c: add S5K4H7, GT97xx VCM, and OV13B10 TB-9707F
  support
 
-Add the Samsung S5K4H7 front camera driver and Giantec GT97xx VCM autofocus driver (based on MediaTek v2 series by Zhi Mao), and update OV13B10 power-on sequencing and lens subdev binding for Lenovo TB-9707F.
+Adapt the GT97xx VCM driver from Zhi Mao <zhi.mao@mediatek.com>,
+MediaTek's v2 patch 2/2. The TB-9707F integration also adds the
+S5K4H7 front camera driver and updates OV13B10 power sequencing
+and lens subdevice binding.
 
+Link: https://lore.kernel.org/r/20240427012613.6621-3-zhi.mao@mediatek.com
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
  drivers/media/i2c/Kconfig   |  14 +

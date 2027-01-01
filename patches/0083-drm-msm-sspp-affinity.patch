@@ -31,6 +31,9 @@ Single-output use is unchanged: one CRTC only ever takes SSPPs it had or
 that were never used.
 
 (retroforge: dual-screen boards, gamescope patches 0040-0043, 2026-10-12.)
+
+Link: https://github.com/retroforge-linux/os-build/blob/e765167cd4c7dad03a8ed1419260c638e60d4d09/kernel/patches/0397-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch
+Link: https://github.com/armada-os/armada/blob/e73133fba4cc9b6b7e17d021875df5eb6b8badf6/packages/kernel/patches/0111-drm-msm-dpu-keep-sspps-with-their-crtc-across-commits.patch
 ---
  drivers/gpu/drm/msm/disp/dpu1/dpu_kms.h |  6 ++++
  drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c  | 46 +++++++++++++++++++++----

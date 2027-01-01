@@ -9,6 +9,7 @@ redundant and can be removed.
 
 Fixes: 7047e655a567 ("drm/msm: adreno: find bandwidth index of OPP and set it along freq index")
 Cc: stable@vger.kernel.org
+Link: https://lore.kernel.org/r/20261024-assorted-fixes-oct-v1-3-2977f974ddb7@oss.qualcomm.com
 Signed-off-by: Jie Zhang <jie.zhang@oss.qualcomm.com>
 Signed-off-by: Akhil P Oommen <akhilpo@oss.qualcomm.com>
 Acked-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>

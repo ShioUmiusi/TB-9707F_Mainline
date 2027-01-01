@@ -2,7 +2,7 @@ From: Nioctris <nioctris@gmail.com>
 Subject: [PATCH] drm/msm/a6xx: add BCM list for A650 so the GMU votes DDR bandwidth
 
 Use the A650 BCM list from Nioctris, patch 0107.
-Link: https://github.com/Nioctris/legion-y700-g1-linux/blob/main/kernel/patches/0107-drm-msm-a6xx-a650-DDR-bandwidth-votes.patch
+Link: https://github.com/Nioctris/legion-y700-g1-linux/blob/1bde5fca6c83bd51b1ab14c6ae6c4e2e9923e588/kernel/patches/0107-drm-msm-a6xx-a650-DDR-bandwidth-votes.patch
 
 Signed-off-by: Nioctris <nioctris@gmail.com>
 ---

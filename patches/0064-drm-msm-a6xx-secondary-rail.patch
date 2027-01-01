@@ -10,6 +10,7 @@ instead.
 
 Fixes: 4b565ca5a2cb ("drm/msm: Add A6XX device support")
 Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Link: https://lore.kernel.org/r/20260923-hawi-gpu-v1-2-0c3c79a1a470@oss.qualcomm.com
 Signed-off-by: Akhil P Oommen <akhilpo@oss.qualcomm.com>
 Patchwork: https://patchwork.freedesktop.org/patch/755592/
 Message-ID: <20260923-hawi-gpu-v1-2-0c3c79a1a470@oss.qualcomm.com>

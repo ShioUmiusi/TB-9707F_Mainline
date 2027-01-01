@@ -3,7 +3,11 @@ From: ShioUmiusi <i@seaslug.moe>
 Date: Mon, 28 Dec 2026 01:06:43 +0800
 Subject: [PATCH] media: iris: record LAST on error and complete pending drain
 
-Adapt Neil Armstrong's 20261125-topic-iris-decoder-drc-fixes-v1-11-58b9f6b3fe86@linaro.org to the existing completion path. Keep normal buffer event behavior and preserve VB2_BUF_STATE_ERROR.
+Adapt Neil Armstrong's Iris decoder DRC fixes (v1, patch 11) to the
+existing completion path. Keep normal buffer event behavior and
+preserve VB2_BUF_STATE_ERROR.
+
+Link: https://lore.kernel.org/r/20261125-topic-iris-decoder-drc-fixes-v1-11-58b9f6b3fe86@linaro.org
 ---
  .../media/platform/qcom/iris/iris_buffer.c    | 23 +++++++++++--------
  1 file changed, 13 insertions(+), 10 deletions(-)

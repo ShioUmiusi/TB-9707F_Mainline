@@ -17,6 +17,7 @@ wants color on a CRTC that has no DSPP, and a CRTC that wants none still
 lights when the DSPPs are all taken.
 
 TB-9707F port: Use the Linux 7.3 resource reservation signature.
+Link: https://github.com/shuuri-labs/pocknix-os/blob/2b7db9dd1d1c82f920279257c64a845b940bf105/kernel/sm8250/patches/30-sm8250/1126-drm-msm-dpu-keep-the-dspps-while-the-crtc-is-enabled.patch
 Source-patch: 1126-drm-msm-dpu-keep-the-dspps-while-the-crtc-is-enabled.patch
 ---
  drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c | 27 ++++++++++++++++++++++--

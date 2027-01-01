@@ -28,6 +28,8 @@ qcom-spmi-adc5 provides the IIO channels, then probe retries and succeeds.
 
 The write paths are not verified.
 
+Link: https://github.com/silime/linux/blob/7.1.0-dev/drivers/power/supply/qcom_pm8150b_charger.c
+Link: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/power/supply/qcom_pmi8998_charger.c?h=v7.3
 Signed-off-by: ShioUmiusi <i@seaslug.moe>
 ---
 
