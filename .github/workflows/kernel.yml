@@ -24,10 +24,11 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev device-tree-compiler e2fsprogs
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev pahole device-tree-compiler e2fsprogs
       - name: Check deployment and release inputs
         run: |
           python3 tests/deployment.py -v
+          python3 tests/test_timing.py -v
           python3 tests/release.py
       - name: Apply patches to Linux v7.3
         run: |

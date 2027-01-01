@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 
+from timing import check_bootargs, check_instrumentation, check_payload
+
 root = Path(__file__).resolve().parents[1]
 
 
@@ -22,14 +24,12 @@ check([int(p.name[:4]) for p in patches] ==
       [i for i in range(1, 86) if i not in (4, 15, 19)], 'Unexpected series')
 private = re.compile(rb'(?i)\bHA1[A-Z0-9]{5}\b|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}'
                      rb'|androidboot\.serialno=|/mnt/[cd]/|/home/[^ /]+/|[a-z]:\\users\\')
-probe = re.compile(rb'initcall_debug|keep_bootcon|earlycon=|regpoke|smbdump|Q6ASM-RD'
-                   rb'|trace_printk\(|#define NVT_DEBUG 1|Adreno first open after')
 for name in output('git', 'ls-files', '-z').strip('\0').split('\0'):
     path = root / name
     data = path.read_bytes()
     check(b'\0' not in data and not private.search(data), 'Review identity or binary in ' + name)
     if name.startswith(('config/', 'patches/', 'dts/')):
-        check(not probe.search(data), 'Review diagnostic in ' + name)
+        check_payload(name, data)
 
 if len(sys.argv) == 1:
     sys.exit(0)
@@ -47,9 +47,9 @@ for key, value in expected.items():
 check('# CONFIG_MODULES is not set' in cfg and not any(
     line.startswith('CONFIG_') and line.endswith('=m') for line in cfg
 ), 'Release requires built-in drivers only')
-for key in ('DEBUG_KERNEL', 'PM_DEBUG', 'DEBUG_FS', 'DEBUG_INFO', 'FTRACE',
-            'DYNAMIC_DEBUG', 'KPROBES', 'CHARGER_QCOM_SMB2'):
-    check(not any(line.startswith(f'CONFIG_{key}=') for line in cfg), key)
+check(not any(line.startswith('CONFIG_CHARGER_QCOM_SMB2=') for line in cfg),
+      'CHARGER_QCOM_SMB2')
+check_instrumentation(cfg)
 
 dtb = b / 'arch/arm64/boot/dts/qcom/sm8250-lenovo-tb9707f.dtb'
 with tempfile.TemporaryDirectory() as tmp:
@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(iommus[1::3] == ['820', '215c'] and iommus[2::3] == ['402', '400'],
           'Unexpected MDSS or rotator stream mapping')
     args = output('fdtget', merged, '/chosen', 'bootargs')
-    check(not probe.search(args.encode()) and 'earlycon' not in args, 'bootargs')
+    check_bootargs(args, 'merged DT bootargs')
     for alias in ('i2c16', 'i2c17'):
         bus = output('fdtget', merged, '/__symbols__', alias)
         check(output('fdtget', '-t', 'u', merged, bus, 'clock-frequency') == '1000000', alias)
