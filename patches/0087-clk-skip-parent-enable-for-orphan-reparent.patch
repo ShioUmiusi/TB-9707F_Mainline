@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Yong Zhang <zy349931@xxxxxxx>
-Date: Mon, 14 Dec 2026 01:34:29 -0500
+From: Yong Zhang <zy349931@163.com>
+Date: Mon, 14 Dec 2026 14:34:09 +0800
 Subject: [PATCH] clk: don't enable parents when reparenting an orphan clock
 
 clk_core_reparent_orphans_nolock() uses __clk_set_parent_before() and
@@ -34,10 +34,9 @@ Tested on the Xiaomi Pad 6S Pro (sm8550): the DSI PHY PLL is no longer
 prepared during the orphan reparent.
 
 Fixes: 99652a469df1 ("clk: migrate the count of orphaned clocks at init")
-Link: https://lkml.iu.edu/2612.1/16253.html
+Link: https://lore.kernel.org/r/20261214-rcg-v7-v11-2-dde6d57773d9@163.com
 Message-ID: <20261214-rcg-v7-v11-2-dde6d57773d9@163.com>
-[TB-9707F: v11 2/7 from the LKML archive, email masked by archive.]
-Signed-off-by: Yong Zhang <zy349931@xxxxxxx>
+Signed-off-by: Yong Zhang <zy349931@163.com>
 ---
  drivers/clk/clk.c | 81 +++++++++++++++++++++++++++++++++++++++++++------------
  1 file changed, 64 insertions(+), 17 deletions(-)
