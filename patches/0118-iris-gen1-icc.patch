@@ -1,0 +1,82 @@
+From bdeb7d37ca7a83b449cbd8cf9357b9cc14c28ab3 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sun, 3 Jan 2027 03:13:43 +0800
+Subject: [PATCH] media: iris: scale Gen1 decoder bandwidth with observed input
+ rate
+
+Local Y700 implementation. Use elapsed time and the
+number of frame intervals for DDR votes, without changing the VPU
+clock estimate. Seed early DMA-BUF sessions at 60 fps.
+Behavior reference only, no vendor code copied: Qualcomm SM8250 BSP
+msm_comm_vote_bus and msm_vidc_get_fps.
+Link: https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/alioth-r-oss/techpack/video/msm/vidc/msm_vidc_clocks.c
+---
+ drivers/media/platform/qcom/iris/iris_power.c | 10 +++++++++-
+ drivers/media/platform/qcom/iris/iris_vdec.c  | 12 ++++++++++++
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_power.c b/drivers/media/platform/qcom/iris/iris_power.c
+index 90a0abf1c..abd381835 100644
+--- a/drivers/media/platform/qcom/iris/iris_power.c
++++ b/drivers/media/platform/qcom/iris/iris_power.c
+@@ -68,7 +68,14 @@ static int iris_vote_interconnects(struct iris_inst *inst)
+ 
+ 	vote_data->width = inp_f->fmt.pix_mp.width;
+ 	vote_data->height = inp_f->fmt.pix_mp.height;
+-	vote_data->fps = DEFAULT_FPS;
++	/*
++	 * Gen1 decoder clocks start at MAXIMUM_FPS. Never use that sentinel
++	 * as a measured bus rate. Seed live streams at 60 until sampled.
++	 */
++	if (inst->domain != DECODER || !inst->core->iris_firmware_data->defer_capture_until_seq)
++		vote_data->fps = DEFAULT_FPS;
++	else if (!vote_data->fps)
++		vote_data->fps = inst->early_dmabuf ? 60 : DEFAULT_FPS;
+ 
+ 	inst->power.icc_bw = iris_calc_bw(inst, vote_data);
+ 
+@@ -125,6 +132,7 @@ void iris_drop_decoder_vote(struct iris_inst *inst)
+ 
+ 	mutex_lock(&core->lock);
+ 	inst->max_input_data_size = 0;
++	inst->icc_data.fps = 0;
+ 	mutex_unlock(&core->lock);
+ 
+ 	/* Do not wake an idle VPU just to withdraw a vote. */
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index f463fbaef..cff82f778 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -519,6 +519,7 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+ 		struct vb2_queue *dst = v4l2_m2m_get_dst_vq(inst->m2m_ctx);
+ 
+ 		inst->early_dmabuf = dst->memory == V4L2_MEMORY_DMABUF;
++		inst->icc_data.fps = 0;
+ 		inst->capture_deferred = true;
+ 		return 0;
+ 	}
+@@ -555,6 +556,14 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+ 	return ret;
+ }
+ 
++/* Count intervals, not endpoints. A long gap must not inflate the vote. */
++static u32 iris_measured_fps(u32 frames, u64 elapsed)
++{
++	u64 rate = div64_u64((u64)(frames - 1) * NSEC_PER_SEC + elapsed / 2, elapsed);
++
++	return clamp_t(u64, rate, DEFAULT_FPS, MAXIMUM_FPS);
++}
++
+ int iris_vdec_qbuf(struct iris_inst *inst, struct vb2_v4l2_buffer *vbuf)
+ {
+ 	struct iris_buffer *buf = to_iris_buffer(vbuf);
+@@ -587,6 +596,9 @@ int iris_vdec_qbuf(struct iris_inst *inst, struct vb2_v4l2_buffer *vbuf)
+ 		delta_ns = cur_buf_ns - inst->last_buf_ns;
+ 
+ 		if (delta_ns >= NSEC_PER_SEC) {
++			if (inst->core->iris_firmware_data->defer_capture_until_seq)
++				inst->icc_data.fps = iris_measured_fps(inst->frame_counter,
++								       delta_ns);
+ 			inst->frame_rate = clamp_t(u32, inst->frame_counter, DEFAULT_FPS,
+ 						   MAXIMUM_FPS);
+ 			inst->frame_counter = 0;

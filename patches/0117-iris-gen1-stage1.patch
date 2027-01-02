@@ -1,0 +1,131 @@
+From aa13d11f28c908c766f5c94fa2e45726a3361db8 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sun, 3 Jan 2027 03:13:43 +0800
+Subject: [PATCH] media: iris: select Gen1 stage 1 for early DMA-BUF decoding
+
+Adapt the stage policy of Pocknix 1034 and 1037.
+Use an early DMA-BUF capture queue or explicit decode order up to
+4096x2160 macroblock load. Keep clock scaling and output order.
+Allow disabling the additional policy with stream_stage1.
+
+Y700 adaptation by ShioUmiusi.
+Original-author: virtudude <virtudude@protonmail.com>
+Link: https://github.com/shuuri-labs/pocknix-os/blob/5a5c37521c6236f5e99e44eec5a94ef4af56c887/kernel/common/patches/1034-media-iris-decode-in-stage-1-for-decode-order.patch
+Link: https://github.com/shuuri-labs/pocknix-os/blob/5a5c37521c6236f5e99e44eec5a94ef4af56c887/kernel/common/patches/1037-media-iris-decode-in-stage-1-at-the-top-clock-by-default.patch
+---
+ drivers/media/platform/qcom/iris/iris_ctrls.c | 24 ++++++++++++++++++-
+ .../media/platform/qcom/iris/iris_instance.h  |  2 ++
+ drivers/media/platform/qcom/iris/iris_vb2.c   |  2 ++
+ drivers/media/platform/qcom/iris/iris_vdec.c  |  3 +++
+ 4 files changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_ctrls.c b/drivers/media/platform/qcom/iris/iris_ctrls.c
+index d6d473163..f849cf5bb 100644
+--- a/drivers/media/platform/qcom/iris/iris_ctrls.c
++++ b/drivers/media/platform/qcom/iris/iris_ctrls.c
+@@ -3,6 +3,7 @@
+  * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+  */
+ 
++#include <linux/moduleparam.h>
+ #include <linux/types.h>
+ #include <media/v4l2-mem2mem.h>
+ 
+@@ -14,6 +15,10 @@
+ #define CABAC_MAX_BITRATE 160000000
+ #define CAVLC_MAX_BITRATE 220000000
+ 
++static bool iris_stream_stage1 = true;
++module_param_named(stream_stage1, iris_stream_stage1, bool, 0644);
++MODULE_PARM_DESC(stream_stage1, "Use Gen1 stage 1 for streaming at the next stage selection");
++
+ static inline bool iris_valid_cap_id(enum platform_inst_fw_cap_type cap_id)
+ {
+ 	return cap_id >= 1 && cap_id < INST_FW_CAP_MAX;
+@@ -535,6 +540,22 @@ int iris_set_u32(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
+ 					     &hfi_value, sizeof(u32));
+ }
+ 
++static bool iris_stream_stage1_requested(struct iris_inst *inst, u32 width, u32 height)
++{
++	const struct platform_inst_fw_cap *delay = &inst->fw_caps[DISPLAY_DELAY_ENABLE];
++
++	if (!READ_ONCE(iris_stream_stage1) ||
++	    !inst->core->iris_firmware_data->defer_capture_until_seq ||
++	    NUM_MBS_PER_FRAME(height, width) > NUM_MBS_PER_FRAME(2160, 4096))
++		return false;
++
++	/* Honor an explicit display-order request over the early-queue hint. */
++	if (delay->flags & CAP_FLAG_CLIENT_SET)
++		return delay->value && !inst->fw_caps[DISPLAY_DELAY].value;
++
++	return inst->early_dmabuf;
++}
++
+ int iris_set_stage(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
+ {
+ 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
+@@ -545,7 +566,8 @@ int iris_set_stage(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id
+ 	u32 work_mode = STAGE_2;
+ 
+ 	if (inst->domain == DECODER) {
+-		if (iris_res_is_less_than(width, height, 1280, 720))
++		if (iris_res_is_less_than(width, height, 1280, 720) ||
++		    iris_stream_stage1_requested(inst, width, height))
+ 			work_mode = STAGE_1;
+ 	}
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/platform/qcom/iris/iris_instance.h
+index f202a258e..f09178ac6 100644
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -70,6 +70,7 @@ enum iris_fmt_type_cap {
+  * @last_buffer_dequeued: a flag to indicate that last buffer is sent by driver
+  * @restart_session: Gen1 decoder stopped and released resources on both ports
+  * @seq_seen: firmware has reported the sequence since input streaming started
++ * @early_dmabuf: Gen1 CAPTURE started with DMA-BUF before the sequence
+  * @capture_deferred: capture is streaming but not yet set up in firmware
+  * @deferred_capture_work: sets up a deferred capture once the sequence is known
+  * @last_buf_ns: start time of received input buffer for current one second FPS window
+@@ -121,6 +122,7 @@ struct iris_inst {
+ 	bool				last_buffer_dequeued;
+ 	bool				restart_session;
+ 	bool				seq_seen;
++	bool				early_dmabuf;
+ 	bool				capture_deferred;
+ 	struct work_struct		deferred_capture_work;
+ 	u64				last_buf_ns;
+diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platform/qcom/iris/iris_vb2.c
+index 2e43c4cb2..5193c6ffc 100644
+--- a/drivers/media/platform/qcom/iris/iris_vb2.c
++++ b/drivers/media/platform/qcom/iris/iris_vb2.c
+@@ -235,6 +235,7 @@ void iris_vb2_stop_streaming(struct vb2_queue *q)
+ 
+ 	if (V4L2_TYPE_IS_CAPTURE(q->type)) {
+ 		if (inst->capture_deferred) {
++			inst->early_dmabuf = false;
+ 			inst->capture_deferred = false;
+ 			goto exit;
+ 		}
+@@ -244,6 +245,7 @@ void iris_vb2_stop_streaming(struct vb2_queue *q)
+ 		}
+ 	} else if (V4L2_TYPE_IS_OUTPUT(q->type)) {
+ 		inst->seq_seen = false;
++		inst->early_dmabuf = false;
+ 	}
+ 
+ 	if (!V4L2_TYPE_IS_OUTPUT(q->type) &&
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index 0b210f56b..f463fbaef 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -516,6 +516,9 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+ 	if (inst->core->iris_firmware_data->defer_capture_until_seq &&
+ 	    (inst->state == IRIS_INST_INIT ||
+ 	     (inst->state == IRIS_INST_INPUT_STREAMING && !inst->seq_seen))) {
++		struct vb2_queue *dst = v4l2_m2m_get_dst_vq(inst->m2m_ctx);
++
++		inst->early_dmabuf = dst->memory == V4L2_MEMORY_DMABUF;
+ 		inst->capture_deferred = true;
+ 		return 0;
+ 	}

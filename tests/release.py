@@ -22,8 +22,19 @@ def output(*args):
 
 patches = sorted((root / 'patches').glob('*.patch'))
 check([int(p.name[:4]) for p in patches] ==
-      [i for i in range(1, 116) if i not in (4, 15, 19)], 'Unexpected series')
+      [i for i in range(1, 119) if i not in (4, 15, 19)], 'Unexpected series')
 by_id = {int(p.name[:4]): p for p in patches}
+for number, marker, links in ((116, 'iris_drop_decoder_vote', (1036,)),
+                              (117, 'iris_stream_stage1_requested', (1034, 1037)),
+                              (118, 'iris_measured_fps', ())):
+    body = by_id[number].read_text()
+    check(marker in body and 'Signed-off-by:' not in body, by_id[number].name)
+    for link in links:
+        check('Original-author: virtudude <virtudude@protonmail.com>' in body and
+              'Y700 adaptation' in body and
+              f'5a5c37521c6236f5e99e44eec5a94ef4af56c887/kernel/common/patches/{link}-' in body,
+              by_id[number].name)
+check('msm_vidc_clocks.c' in by_id[118].read_text(), by_id[118].name)
 for number, marker in ((114, 'iris_can_reuse_input_buffers'),
                        (115, 'iris_vdec_restart_session')):
     body = by_id[number].read_text()
