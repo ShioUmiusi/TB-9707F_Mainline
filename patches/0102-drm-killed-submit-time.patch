@@ -1,0 +1,70 @@
+From cfb315f8c8db95a01a783f80dcea377fb5b12b5d Mon Sep 17 00:00:00 2001
+From: Fabricio Akio <fabricioakio@gmail.com>
+Date: Sat, 31 Oct 2026 23:32:50 -0300
+Subject: [PATCH] drm/msm: Report no GPU time for a submit killed by hangcheck
+
+recover_worker() advances the fence over the submit it treats as hung
+and retires it through retire_submit(), which computes its elapsed time
+and cycles from the stats slot the CP writes after the submit's IBs.
+That submit may not have written its end stamps, leaving an older
+submit's or zero; the subtraction then wraps, and about 3 years of GPU
+time is added to the context's fdinfo drm-engine-gpu and reported in
+msm_gpu_submit_retired.
+
+Set the end stamps of the submit the fence is advanced over to its
+start stamps, so that it reports no time. Do it after the GPU is reset,
+when the CP can no longer write the slot.
+
+Fixes: 4241db42e474 ("drm/msm/gpu: Add trace events for tracking GPU submissions")
+Signed-off-by: Fabricio Akio <fabricioakio@gmail.com>
+Patchwork: https://patchwork.freedesktop.org/patch/764818/
+Message-ID: <20261031-a5xx-submit-stats-v1-1-16a67ac96edd@gmail.com>
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+---
+ drivers/gpu/drm/msm/msm_gpu.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_gpu.c b/drivers/gpu/drm/msm/msm_gpu.c
+index d1cf8d87952f4c..a224b08c83133e 100644
+--- a/drivers/gpu/drm/msm/msm_gpu.c
++++ b/drivers/gpu/drm/msm/msm_gpu.c
+@@ -469,9 +469,11 @@ static void recover_worker(struct kthread_work *work)
+ 	struct msm_drm_private *priv = dev->dev_private;
+ 	struct msm_gem_submit *submit;
+ 	struct msm_ringbuffer *cur_ring = gpu->funcs->active_ring(gpu);
++	volatile struct msm_gpu_submit_stats *stats;
+ 	char *comm = NULL, *cmd = NULL;
+ 	unsigned int noreclaim_flag;
+ 	struct task_struct *task;
++	uint32_t hung_fence = 0;
+ 	int i;
+ 
+ 	mutex_lock(&gpu->lock);
+@@ -549,8 +551,10 @@ static void recover_worker(struct kthread_work *work)
+ 		 * For the current (faulting?) ring/submit advance the fence by
+ 		 * one more to clear the faulting submit
+ 		 */
+-		if (ring == cur_ring)
++		if (ring == cur_ring) {
+ 			ring->memptrs->fence = ++fence;
++			hung_fence = fence;
++		}
+ 
+ 		msm_update_fence(ring->fctx, fence);
+ 	}
+@@ -559,6 +563,15 @@ static void recover_worker(struct kthread_work *work)
+ 
+ 	gpu->funcs->recover(gpu);
+ 
++	/*
++	 * The submit retired in place of completing may not have written its
++	 * end stamps, leaving an older submit's or zero.  Now that the GPU is
++	 * reset, set them to its start stamps, so that it reports no time.
++	 */
++	stats = &cur_ring->memptrs->stats[hung_fence % MSM_GPU_SUBMIT_STATS_COUNT];
++	stats->alwayson_end = stats->alwayson_start;
++	stats->cpcycles_end = stats->cpcycles_start;
++
+ 	/* retire completed submits, plus the one that hung: */
+ 	retire_submits(gpu);
+ 

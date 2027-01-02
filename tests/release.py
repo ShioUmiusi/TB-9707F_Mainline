@@ -22,7 +22,7 @@ def output(*args):
 
 patches = sorted((root / 'patches').glob('*.patch'))
 check([int(p.name[:4]) for p in patches] ==
-      [i for i in range(1, 102) if i not in (4, 15, 19)], 'Unexpected series')
+      [i for i in range(1, 114) if i not in (4, 15, 19)], 'Unexpected series')
 by_id = {int(p.name[:4]): p for p in patches}
 check(hashlib.sha256(by_id[100].read_bytes()).hexdigest() ==
       '34046f475080b08ef770e94aaee86943e8d5e588242e0e4066e91a06a3d11046',
@@ -30,6 +30,20 @@ check(hashlib.sha256(by_id[100].read_bytes()).hexdigest() ==
 check(hashlib.sha256(by_id[101].read_bytes()).hexdigest() ==
       '341c4cab57147103d8a8a00c2c66142bdc86e9f2f32c79ca721912bf8b5e3491',
       'MSM priority patch differs from upstream 3c3050df314a')
+series = (root / 'tests/gpu-fixes.txt').read_text().splitlines()
+check(len(series) == 12, 'GPU patch count')
+for number, entry in enumerate(series, 102):
+    name, sha, digest, credit = entry.split(' ', 3)
+    author, mode = credit.rsplit(' ', 1)
+    data = by_id[number].read_bytes()
+    check(name == by_id[number].name and hashlib.sha256(data).hexdigest() == digest, name)
+    check(data.startswith(f'From {sha} '.encode()) and f'From: {author}\n'.encode() in data, name)
+    if number == 112:
+        check(mode == 'context-only' and b'Signed-off-by:' not in data and
+              b'Backport:' in data and f'Original-author: {author}'.encode() in data and
+              f'https://git.kernel.org/linus/{sha}'.encode() in data, name)
+    else:
+        check(mode == 'verbatim', name)
 for index, number in enumerate(range(94, 100), 1):
     patch = by_id[number]
     body = patch.read_text()

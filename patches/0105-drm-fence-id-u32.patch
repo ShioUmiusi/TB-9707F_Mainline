@@ -1,0 +1,99 @@
+From 00005ccf5e44b59485c3fe82fc1193dabcd241fe Mon Sep 17 00:00:00 2001
+From: Joonkyo Jung <joonkyoj@gmail.com>
+Date: Fri, 4 Dec 2026 16:53:17 -0800
+Subject: [PATCH] drm/msm/submit: make fence_id u32 and split idr error
+ handling
+
+In msm_ioctl_gem_submit(), submit->fence_id is a signed int, whereas
+args->fence is an unsigned __u32 and idr_alloc_u32() takes a u32 *.
+When MSM_SUBMIT_FENCE_SN_IN is set and userspace passes
+args->fence > INT_MAX (e.g., 0x80000001U), submit->fence_id becomes
+negative, idr_alloc_u32() succeeds and inserts submit->user_fence into
+queue->fence_idr at 0x80000001U, and the subsequent
+"if (submit->fence_id < 0)" check then treats the valid high-bit ID as
+an error, sets ret = submit->fence_id, zeroes submit->fence_id = 0, and
+jumps to out:.
+
+__msm_gem_submit_destroy() sees submit->fence_id == 0 and skips
+idr_remove(). Since commit 5d319f75ccf7 ("drm/msm: Fix a fence leak in
+submit error path"), __msm_gem_submit_destroy() calls
+drm_sched_job_cleanup(&submit->base) followed by
+dma_fence_put(submit->user_fence), dropping both references on
+s_fence->finished and freeing it via RCU while queue->fence_idr still
+retains a dangling pointer at 0x80000001U. A subsequent
+DRM_IOCTL_MSM_WAIT_FENCE (where fence_after(0x80000001U, 0) is false)
+looks up that slot in queue->fence_idr and calls dma_fence_get_rcu() on
+freed memory (slab-use-after-free).
+
+Additionally, on 64-bit kernels, passing a negative signed int
+submit->fence_id to idr_remove() sign-extends it to unsigned long,
+preventing removal of high-bit entries when the submit is destroyed.
+
+Change struct msm_gem_submit::fence_id from int to u32 so valid
+MSM_SUBMIT_FENCE_SN_IN sequence numbers above INT_MAX continue to work
+without breaking UAPI and zero-extend cleanly in idr_remove(). Handle
+idr_alloc_u32() errors (clearing submit->fence_id = 0) and negative
+idr_alloc_cyclic() returns in their respective branches instead of
+checking submit->fence_id < 0.
+
+Fixes: 17154addc5c1 ("drm/msm: Add MSM_SUBMIT_FENCE_SN_IN")
+Cc: stable@vger.kernel.org
+Signed-off-by: Joonkyo Jung <joonkyoj@gmail.com>
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+---
+ drivers/gpu/drm/msm/msm_gem.h        |  2 +-
+ drivers/gpu/drm/msm/msm_gem_submit.c | 18 ++++++++++--------
+ 2 files changed, 11 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_gem.h b/drivers/gpu/drm/msm/msm_gem.h
+index bd7968232d734e..3825e8f07a14ae 100644
+--- a/drivers/gpu/drm/msm/msm_gem.h
++++ b/drivers/gpu/drm/msm/msm_gem.h
+@@ -459,7 +459,7 @@ struct msm_gem_submit {
+ 	 */
+ 	struct dma_fence *user_fence;
+ 
+-	int fence_id;       /* key into queue->fence_idr */
++	u32 fence_id;       /* key into queue->fence_idr */
+ 	struct msm_gpu_submitqueue *queue;
+ 	struct pid *pid;    /* submitting process */
+ 	bool bos_pinned : 1;
+diff --git a/drivers/gpu/drm/msm/msm_gem_submit.c b/drivers/gpu/drm/msm/msm_gem_submit.c
+index b558d07ed2b676..477971d97a650a 100644
+--- a/drivers/gpu/drm/msm/msm_gem_submit.c
++++ b/drivers/gpu/drm/msm/msm_gem_submit.c
+@@ -758,24 +758,26 @@ int msm_ioctl_gem_submit(struct drm_device *dev, void *data,
+ 		 * so if idr_alloc_u32 failed, it is a kernel bug
+ 		 */
+ 		WARN_ON(ret);
++		if (ret)
++			submit->fence_id = 0;
+ 	} else {
+ 		/*
+ 		 * Allocate an id which can be used by WAIT_FENCE ioctl to map
+ 		 * back to the underlying fence.
+ 		 */
+-		submit->fence_id = idr_alloc_cyclic(&queue->fence_idr,
+-						    submit->user_fence, 1,
+-						    INT_MAX, GFP_NOWAIT);
++		int id = idr_alloc_cyclic(&queue->fence_idr,
++					  submit->user_fence, 1,
++					  INT_MAX, GFP_NOWAIT);
++
++		if (id < 0)
++			ret = id;
++		else
++			submit->fence_id = id;
+ 	}
+ 
+ 	spin_unlock(&queue->idr_lock);
+ 	idr_preload_end();
+ 
+-	if (submit->fence_id < 0) {
+-		ret = submit->fence_id;
+-		submit->fence_id = 0;
+-	}
+-
+ 	if (ret == 0 && args->flags & MSM_SUBMIT_FENCE_FD_OUT) {
+ 		sync_file = sync_file_create(submit->user_fence);
+ 		if (!sync_file)

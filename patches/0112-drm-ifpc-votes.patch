@@ -1,0 +1,284 @@
+From 3a75c64cbcf4e4e70bfb19c497f1cb566cc098b9 Mon Sep 17 00:00:00 2001
+From: Rob Clark <robin.clark@oss.qualcomm.com>
+Date: Thu, 5 Nov 2026 08:41:50 -0800
+Subject: [PATCH] drm/msm: Rework IFPC disable
+
+Previously this was coupled to SYSPROF level, which made sense at the
+time.  But there are other places that we need to inhibit IFPC.  So
+decouple it from the sysprof refcount.
+
+Now it has it's own refcount, so multiple threads can vote to inhibit
+IFPC safely.  The renamed gpu->ifpc_update() simply applies the new
+state by setting or clearing an OOB request.
+
+
+Backport: adapted context only for Linux 7.3 a6xx_gmu.c and a6xx_gpu.h.
+Original-author: Rob Clark <robin.clark@oss.qualcomm.com>
+Link: https://git.kernel.org/linus/3a75c64cbcf4e4e70bfb19c497f1cb566cc098b9
+Patchwork: https://patchwork.freedesktop.org/patch/766890/
+---
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index 861d0e2..1e13cf3 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -1489,6 +1489,7 @@ static void a6xx_gmu_shutdown(struct a6xx_gmu *gmu)
+ 	return;
+ 
+ force_off:
++	clear_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status);
+ 	a6xx_gmu_force_off(gmu);
+ }
+ 
+@@ -2100,31 +2101,25 @@ static int a6xx_gmu_get_irq(struct a6xx_gmu *gmu, struct platform_device *pdev,
+ 	return irq;
+ }
+ 
+-void a6xx_gmu_sysprof_setup(struct msm_gpu *gpu, bool force_on)
++void a6xx_gmu_ifpc_update(struct msm_gpu *gpu)
+ {
+-	bool sysprof = msm_gpu_sysprof_no_ifpc(gpu) || force_on;
+ 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+ 	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
+ 	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
+ 
+-	/* Nothing to do if GPU is suspended. We will handle this during GMU resume */
+-	if (!pm_runtime_get_if_active(&gpu->pdev->dev))
+-		return;
++	/* Caller must hold a runpm ref: */
++	drm_WARN_ON_ONCE(gpu->dev, pm_runtime_status_suspended(&gpu->pdev->dev));
++	drm_WARN_ON_ONCE(gpu->dev, READ_ONCE(gpu->needs_hw_init));
+ 
+-	mutex_lock(&gmu->lock);
++	guard(mutex)(&gmu->lock);
+ 
+-	/*
+-	 * 'Perfcounter select' register values are lost during IFPC collapse. To avoid that,
+-	 * use the currently unused perfcounter oob vote to block IFPC when sysprof is active
+-	 */
+-	if (sysprof && !test_and_set_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status))
++	bool ifpc_disable = msm_gpu_no_ifpc(gpu);
++
++	if (ifpc_disable && !test_and_set_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status)) {
+ 		a6xx_gmu_set_oob(gmu, GMU_OOB_PERFCOUNTER_SET);
+-	else if (!sysprof && test_and_clear_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status))
++	} else if (!ifpc_disable && test_and_clear_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status)) {
+ 		a6xx_gmu_clear_oob(gmu, GMU_OOB_PERFCOUNTER_SET);
+-
+-	mutex_unlock(&gmu->lock);
+-
+-	pm_runtime_put(&gpu->pdev->dev);
++	}
+ }
+ 
+ void a6xx_gmu_remove(struct a6xx_gpu *a6xx_gpu)
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index 081e79e..6129355 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -1537,7 +1537,8 @@ out:
+ 		a6xx_gmu_clear_oob(&a6xx_gpu->gmu, GMU_OOB_BOOT_SLUMBER);
+ 	}
+ 
+-	if (!ret && msm_gpu_sysprof_no_ifpc(gpu)) {
++	/* re-apply IFPC-disable OOB request, if needed: */
++	if (!ret && msm_gpu_no_ifpc(gpu)) {
+ 		ret = a6xx_gmu_set_oob(gmu, GMU_OOB_PERFCOUNTER_SET);
+ 		if (!ret)
+ 			set_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status);
+@@ -2819,7 +2820,7 @@ const struct adreno_gpu_funcs a6xx_gpu_funcs = {
+ 		.create_private_vm = a6xx_create_private_vm,
+ 		.get_rptr = a6xx_get_rptr,
+ 		.progress = a6xx_progress,
+-		.sysprof_setup = a6xx_gmu_sysprof_setup,
++		.ifpc_update = a6xx_gmu_ifpc_update,
+ 		.perfcntr_configure = a6xx_perfcntr_configure,
+ 	},
+ 	.init = a6xx_gpu_init,
+@@ -2890,7 +2891,7 @@ const struct adreno_gpu_funcs a7xx_gpu_funcs = {
+ 		.create_private_vm = a6xx_create_private_vm,
+ 		.get_rptr = a6xx_get_rptr,
+ 		.progress = a6xx_progress,
+-		.sysprof_setup = a6xx_gmu_sysprof_setup,
++		.ifpc_update = a6xx_gmu_ifpc_update,
+ 		.perfcntr_configure = a6xx_perfcntr_configure,
+ 	},
+ 	.init = a6xx_gpu_init,
+@@ -2921,7 +2922,7 @@ const struct adreno_gpu_funcs a8xx_gpu_funcs = {
+ 		.create_private_vm = a6xx_create_private_vm,
+ 		.get_rptr = a6xx_get_rptr,
+ 		.progress = a8xx_progress,
+-		.sysprof_setup = a6xx_gmu_sysprof_setup,
++		.ifpc_update = a6xx_gmu_ifpc_update,
+ 		.perfcntr_configure = a6xx_perfcntr_configure,
+ 		.perfcntr_flush = a8xx_perfcntr_flush,
+ 	},
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+index b50c57f..d0e6cd5 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+@@ -281,7 +281,7 @@ void a6xx_gmu_clear_oob(struct a6xx_gmu *gmu, enum a6xx_gmu_oob_state state);
+ int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node);
+ int a6xx_gmu_wrapper_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node);
+ void a6xx_gmu_remove(struct a6xx_gpu *a6xx_gpu);
+-void a6xx_gmu_sysprof_setup(struct msm_gpu *gpu, bool force_on);
++void a6xx_gmu_ifpc_update(struct msm_gpu *gpu);
+ 
+ void a6xx_preempt_init(struct msm_gpu *gpu);
+ void a6xx_preempt_hw_init(struct msm_gpu *gpu);
+diff --git a/drivers/gpu/drm/msm/adreno/a8xx_gpu.c b/drivers/gpu/drm/msm/adreno/a8xx_gpu.c
+index add93c1..ca2e2af 100644
+--- a/drivers/gpu/drm/msm/adreno/a8xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a8xx_gpu.c
+@@ -838,7 +838,8 @@ out:
+ 	 */
+ 	a6xx_gmu_clear_oob(&a6xx_gpu->gmu, GMU_OOB_GPU_SET);
+ 
+-	if (!ret && msm_gpu_sysprof_no_perfcntr_zap(gpu)) {
++	/* re-apply IFPC-disable OOB request, if needed: */
++	if (!ret && msm_gpu_no_ifpc(gpu)) {
+ 		ret = a6xx_gmu_set_oob(gmu, GMU_OOB_PERFCOUNTER_SET);
+ 		if (!ret)
+ 			set_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status);
+diff --git a/drivers/gpu/drm/msm/msm_gpu.c b/drivers/gpu/drm/msm/msm_gpu.c
+index c3388a8..a5808b6 100644
+--- a/drivers/gpu/drm/msm/msm_gpu.c
++++ b/drivers/gpu/drm/msm/msm_gpu.c
+@@ -1028,6 +1028,7 @@ int msm_gpu_init(struct drm_device *drm, struct platform_device *pdev,
+ 	gpu->nr_rings = nr_rings;
+ 
+ 	refcount_set(&gpu->sysprof_active, 1);
++	refcount_set(&gpu->ifpc_disable, 1);
+ 
+ 	mutex_init(&gpu->perfcntr_lock);
+ 
+diff --git a/drivers/gpu/drm/msm/msm_gpu.h b/drivers/gpu/drm/msm/msm_gpu.h
+index bc5b31e..0c4711c 100644
+--- a/drivers/gpu/drm/msm/msm_gpu.h
++++ b/drivers/gpu/drm/msm/msm_gpu.h
+@@ -93,7 +93,7 @@ struct msm_gpu_funcs {
+ 	 * for cmdstream that is buffered in this FIFO upstream of the CP fw.
+ 	 */
+ 	bool (*progress)(struct msm_gpu *gpu, struct msm_ringbuffer *ring);
+-	void (*sysprof_setup)(struct msm_gpu *gpu, bool force_on);
++	void (*ifpc_update)(struct msm_gpu *gpu);
+ 
+ 	/* Configure perfcntr SELect regs: */
+ 	void (*perfcntr_configure)(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
+@@ -186,6 +186,14 @@ struct msm_gpu {
+ 	 */
+ 	refcount_t sysprof_active;
+ 
++	/**
++	 * ifpc_disable:
++	 *
++	 * Count of votes to disable IFPC (1-based, values above 1 mean IFPC
++	 * is disabled).
++	 */
++	refcount_t ifpc_disable;
++
+ 	/**
+ 	 * lock:
+ 	 *
+@@ -376,9 +384,25 @@ msm_gpu_sysprof_no_perfcntr_zap(struct msm_gpu *gpu)
+ }
+ 
+ static inline bool
+-msm_gpu_sysprof_no_ifpc(struct msm_gpu *gpu)
++msm_gpu_no_ifpc(struct msm_gpu *gpu)
++{
++	return refcount_read(&gpu->ifpc_disable) > 1;
++}
++
++static inline void
++msm_gpu_disable_ifpc_get(struct msm_gpu *gpu)
++{
++	refcount_inc(&gpu->ifpc_disable);
++	if (gpu->funcs->ifpc_update)
++		gpu->funcs->ifpc_update(gpu);
++}
++
++static inline void
++msm_gpu_disable_ifpc_put(struct msm_gpu *gpu)
+ {
+-	return refcount_read(&gpu->sysprof_active) > 1;
++	refcount_dec(&gpu->ifpc_disable);
++	if (gpu->funcs->ifpc_update)
++		gpu->funcs->ifpc_update(gpu);
+ }
+ 
+ /*
+diff --git a/drivers/gpu/drm/msm/msm_perfcntr.c b/drivers/gpu/drm/msm/msm_perfcntr.c
+index 9a45b0b..c110a82 100644
+--- a/drivers/gpu/drm/msm/msm_perfcntr.c
++++ b/drivers/gpu/drm/msm/msm_perfcntr.c
+@@ -267,8 +267,7 @@ sample_worker(struct kthread_work *work)
+ 	}
+ 
+ 	/* Inhibit IFPC while accessing registers: */
+-	if (gpu->funcs->sysprof_setup)
+-		gpu->funcs->sysprof_setup(gpu, true);
++	msm_gpu_disable_ifpc_get(gpu);
+ 
+ 	if (gpu->funcs->perfcntr_flush)
+ 		gpu->funcs->perfcntr_flush(gpu);
+@@ -305,8 +304,7 @@ sample_worker(struct kthread_work *work)
+ 	}
+ 
+ 	/* Re-enable IFPC: */
+-	if (gpu->funcs->sysprof_setup)
+-		gpu->funcs->sysprof_setup(gpu, false);
++	msm_gpu_disable_ifpc_put(gpu);
+ 
+ 	smp_store_release(&stream->fifo.head, head);
+ 	wake_up_all(&stream->poll_wq);
+diff --git a/drivers/gpu/drm/msm/msm_submitqueue.c b/drivers/gpu/drm/msm/msm_submitqueue.c
+index 4d74460..cdfc7a6 100644
+--- a/drivers/gpu/drm/msm/msm_submitqueue.c
++++ b/drivers/gpu/drm/msm/msm_submitqueue.c
+@@ -9,7 +9,6 @@
+ 
+ int msm_context_set_sysprof(struct msm_context *ctx, struct msm_gpu *gpu, int sysprof)
+ {
+-	guard(pm_runtime_active)(&gpu->pdev->dev);
+ 	guard(rwsem_write)(&ctx->ctxlock);
+ 
+ 	/*
+@@ -25,7 +24,14 @@ int msm_context_set_sysprof(struct msm_context *ctx, struct msm_gpu *gpu, int sy
+ 		pm_runtime_get(&gpu->pdev->dev);
+ 		fallthrough;
+ 	case 1:
++		/* Disable zapping perfcntrs on context switch: */
+ 		refcount_inc(&gpu->sysprof_active);
++		/* Disable IFPC: */
++		scoped_guard (mutex, &gpu->lock) {
++			guard(pm_runtime_active)(&gpu->pdev->dev);
++			msm_gpu_hw_init(gpu);
++			msm_gpu_disable_ifpc_get(gpu);
++		}
+ 		fallthrough;
+ 	case 0:
+ 		break;
+@@ -37,16 +43,19 @@ int msm_context_set_sysprof(struct msm_context *ctx, struct msm_gpu *gpu, int sy
+ 		pm_runtime_put_autosuspend(&gpu->pdev->dev);
+ 		fallthrough;
+ 	case 1:
++		/* Drop our vote for inhibiting IFPC: */
++		scoped_guard (mutex, &gpu->lock) {
++			guard(pm_runtime_active)(&gpu->pdev->dev);
++			msm_gpu_hw_init(gpu);
++			msm_gpu_disable_ifpc_put(gpu);
++		}
++		/* Drop our vote for disabling perfcntr zapping: */
+ 		refcount_dec(&gpu->sysprof_active);
+ 		fallthrough;
+ 	case 0:
+ 		break;
+ 	}
+ 
+-	/* Some gpu families require additional setup for sysprof */
+-	if (gpu->funcs->sysprof_setup)
+-		gpu->funcs->sysprof_setup(gpu, false);
+-
+ 	ctx->sysprof = sysprof;
+ 
+ 	return 0;

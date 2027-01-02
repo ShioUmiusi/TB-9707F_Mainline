@@ -1,0 +1,50 @@
+From bc6a4bde38573449680d0787ba466008fe9d13f3 Mon Sep 17 00:00:00 2001
+From: Rob Clark <robin.clark@oss.qualcomm.com>
+Date: Thu, 5 Nov 2026 08:41:48 -0800
+Subject: [PATCH] drm/msm: Hold runpm ref in set_sysprof()
+
+We should be holding a runpm ref when we try to set/clear GMU OOB
+requests.  Apparently we'd been getting autosuspend lucky before.
+
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Patchwork: https://patchwork.freedesktop.org/patch/766883/
+Message-ID: <20261105164158.23263-2-robin.clark@oss.qualcomm.com>
+---
+ drivers/gpu/drm/msm/msm_drv.c         | 2 +-
+ drivers/gpu/drm/msm/msm_submitqueue.c | 3 ++-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
+index dc89573881c4b5..cd59daa02bf946 100644
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
+@@ -377,7 +377,7 @@ static void msm_postclose(struct drm_device *dev, struct drm_file *file)
+ 	 * It is not possible to set sysprof param to non-zero if gpu
+ 	 * is not initialized:
+ 	 */
+-	if (priv->gpu)
++	if (priv->gpu && ctx->sysprof)
+ 		msm_context_set_sysprof(ctx, priv->gpu, 0);
+ 
+ 	context_close(ctx);
+diff --git a/drivers/gpu/drm/msm/msm_submitqueue.c b/drivers/gpu/drm/msm/msm_submitqueue.c
+index 8d550d281704e8..4d744604f436e6 100644
+--- a/drivers/gpu/drm/msm/msm_submitqueue.c
++++ b/drivers/gpu/drm/msm/msm_submitqueue.c
+@@ -9,6 +9,7 @@
+ 
+ int msm_context_set_sysprof(struct msm_context *ctx, struct msm_gpu *gpu, int sysprof)
+ {
++	guard(pm_runtime_active)(&gpu->pdev->dev);
+ 	guard(rwsem_write)(&ctx->ctxlock);
+ 
+ 	/*
+@@ -21,7 +22,7 @@ int msm_context_set_sysprof(struct msm_context *ctx, struct msm_gpu *gpu, int sy
+ 	default:
+ 		return UERR(EINVAL, gpu->dev, "Invalid sysprof: %d", sysprof);
+ 	case 2:
+-		pm_runtime_get_sync(&gpu->pdev->dev);
++		pm_runtime_get(&gpu->pdev->dev);
+ 		fallthrough;
+ 	case 1:
+ 		refcount_inc(&gpu->sysprof_active);

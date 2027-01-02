@@ -1,0 +1,58 @@
+From 1d83b8aa813d5f31d6ab2e8acdc21091fcd69e6f Mon Sep 17 00:00:00 2001
+From: Rob Clark <robin.clark@oss.qualcomm.com>
+Date: Thu, 5 Nov 2026 08:41:51 -0800
+Subject: [PATCH] drm/msm: Add cleanup help for disabling IFPC
+
+Simplify error path cleanup for IFPC-disable critical sections.
+
+Note that this moves where we re-enable IFPC until after the
+wake_up_all(), but that is harmless.
+
+Reviewed-by: Konrad Dybcio <konrad.dybcio@oss.qualcomm.com>
+Reviewed-by: Anna Maniscalco <anna.maniscalco2000@gmail.com>
+Signed-off-by: Rob Clark <robin.clark@oss.qualcomm.com>
+Patchwork: https://patchwork.freedesktop.org/patch/766889/
+Message-ID: <20261105164158.23263-5-robin.clark@oss.qualcomm.com>
+---
+ drivers/gpu/drm/msm/msm_gpu.h      | 4 ++++
+ drivers/gpu/drm/msm/msm_perfcntr.c | 5 +----
+ 2 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_gpu.h b/drivers/gpu/drm/msm/msm_gpu.h
+index d1abe0ef3d1d5a..055b9bffad392c 100644
+--- a/drivers/gpu/drm/msm/msm_gpu.h
++++ b/drivers/gpu/drm/msm/msm_gpu.h
+@@ -405,6 +405,10 @@ msm_gpu_disable_ifpc_put(struct msm_gpu *gpu)
+ 		gpu->funcs->ifpc_update(gpu);
+ }
+ 
++DEFINE_GUARD(ifpc_disable, struct msm_gpu *,
++	     msm_gpu_disable_ifpc_get(_T),
++	     msm_gpu_disable_ifpc_put(_T))
++
+ /*
+  * The number of priority levels provided by drm gpu scheduler.  The
+  * DRM_SCHED_PRIORITY_KERNEL priority level is treated specially in some
+diff --git a/drivers/gpu/drm/msm/msm_perfcntr.c b/drivers/gpu/drm/msm/msm_perfcntr.c
+index c110a8229ee579..98ed961d84c289 100644
+--- a/drivers/gpu/drm/msm/msm_perfcntr.c
++++ b/drivers/gpu/drm/msm/msm_perfcntr.c
+@@ -267,7 +267,7 @@ sample_worker(struct kthread_work *work)
+ 	}
+ 
+ 	/* Inhibit IFPC while accessing registers: */
+-	msm_gpu_disable_ifpc_get(gpu);
++	guard(ifpc_disable)(gpu);
+ 
+ 	if (gpu->funcs->perfcntr_flush)
+ 		gpu->funcs->perfcntr_flush(gpu);
+@@ -303,9 +303,6 @@ sample_worker(struct kthread_work *work)
+ 		}
+ 	}
+ 
+-	/* Re-enable IFPC: */
+-	msm_gpu_disable_ifpc_put(gpu);
+-
+ 	smp_store_release(&stream->fifo.head, head);
+ 	wake_up_all(&stream->poll_wq);
+ }

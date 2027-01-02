@@ -1,0 +1,12 @@
+0102-drm-killed-submit-time.patch cfb315f8c8db95a01a783f80dcea377fb5b12b5d ee2e88b63735000bb6fb9d8c7b470824b7dbcfa88ed89efc5139abab12b96640 Fabricio Akio <fabricioakio@gmail.com> verbatim
+0103-drm-vm-bind-range.patch 4f0af27c3aef5a9480712cbac4bee14f7509ae5f 9ecb5c1a7ee6b2b6ea2ebbf31c5f062d4beb60ca6c10a09af7054d4ab4be0f73 Rob Clark <robin.clark@oss.qualcomm.com> verbatim
+0104-drm-vm-bind-no-bos.patch b3b44f7508c7f01273ba773595b7787883ceb4e0 8df3fd4ec6a90b0a7fd138e7d21c7b3c7c97d0c2c8e28e02ce4c3c6f3fabe8f9 Rob Clark <robin.clark@oss.qualcomm.com> verbatim
+0105-drm-fence-id-u32.patch 00005ccf5e44b59485c3fe82fc1193dabcd241fe a820942d890d9268bbdb373407b9d378b5b6d325410e96c013b70671ae2b39cd Joonkyo Jung <joonkyoj@gmail.com> verbatim
+0106-drm-gpuvm-two-pass.patch bdb1dfac34bd8171cb613cbf787b1685d8c3fe77 0978ce954289ffde76ea7694115d9af8785fd464f0ac4672668ba67c5f07c25e Matthew Brost <matthew.brost@intel.com> verbatim
+0107-drm-vm-resv-protected.patch 872403c678517d9c526e0494509fdfbfd138460c 35ffe50ab7e6f240714191ee04844d07006492452d99f873e39728cdf048d450 Matthew Brost <matthew.brost@intel.com> verbatim
+0108-drm-resident-last.patch f3473658eda3031c2555393f4bc8965fb20d9294 24b4ab4124b72295ec6a25abc77050df771cc7122f865422a2741b4b54cdb450 Matthew Brost <matthew.brost@intel.com> verbatim
+0109-drm-idle-time.patch 393dc23e41040a0ceba474135dc3f1fe23c2de59 91c316a470bd1b4c02e776111b29e16563bc1d8346de37615ed5e304b41a91ce Jie Zhang <jie.zhang@oss.qualcomm.com> verbatim
+0110-drm-sysprof-runpm.patch bc6a4bde38573449680d0787ba466008fe9d13f3 e4d64ce59d0fcc28b075ff6d81b9be1500adf69e1e52d1043b5c632480417131 Rob Clark <robin.clark@oss.qualcomm.com> verbatim
+0111-drm-perf-resume.patch 8658d065a4b6253de45ca300709ad6780420093e 9a69d367b99228c7c974ad9f0b5013c4f95bab5b9e5e9c1f3164ffc18f0a84a6 Rob Clark <robin.clark@oss.qualcomm.com> verbatim
+0112-drm-ifpc-votes.patch 3a75c64cbcf4e4e70bfb19c497f1cb566cc098b9 71eca5578f24f1a5a4e647bbb7373f265b43a600399970ee7f9cdc63a5641da0 Rob Clark <robin.clark@oss.qualcomm.com> context-only
+0113-drm-ifpc-guard.patch 1d83b8aa813d5f31d6ab2e8acdc21091fcd69e6f 11f3c0fe55c40266b4af08369b9c5748d133eab2560d6fd020df1daac5251546 Rob Clark <robin.clark@oss.qualcomm.com> verbatim
