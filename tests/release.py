@@ -22,11 +22,14 @@ def output(*args):
 
 patches = sorted((root / 'patches').glob('*.patch'))
 check([int(p.name[:4]) for p in patches] ==
-      [i for i in range(1, 101) if i not in (4, 15, 19)], 'Unexpected series')
+      [i for i in range(1, 102) if i not in (4, 15, 19)], 'Unexpected series')
 by_id = {int(p.name[:4]): p for p in patches}
 check(hashlib.sha256(by_id[100].read_bytes()).hexdigest() ==
       '34046f475080b08ef770e94aaee86943e8d5e588242e0e4066e91a06a3d11046',
       'RPMh patch differs from upstream d979b7807189')
+check(hashlib.sha256(by_id[101].read_bytes()).hexdigest() ==
+      '341c4cab57147103d8a8a00c2c66142bdc86e9f2f32c79ca721912bf8b5e3491',
+      'MSM priority patch differs from upstream 3c3050df314a')
 for index, number in enumerate(range(94, 100), 1):
     patch = by_id[number]
     body = patch.read_text()
