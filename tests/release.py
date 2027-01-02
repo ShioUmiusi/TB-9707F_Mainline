@@ -49,6 +49,8 @@ for driver in ('CHARGER_QCOM_PM8150B', 'ATH11K_PCI', 'INPUT_AW8697',
                'HIDRAW', 'BLK_DEV_LOOP', 'OVERLAY_FS', 'DEBUG_FS', 'TRACING',
                'ANDROID_BINDER_IPC', 'ANDROID_BINDERFS', 'EROFS_FS', 'EROFS_FS_ZIP',
                'IP_MULTIPLE_TABLES', 'IPV6_MULTIPLE_TABLES', 'PROC_CHILDREN',
+               'SLAB_FREELIST_RANDOM', 'SLAB_FREELIST_HARDENED', 'FORTIFY_SOURCE',
+               'HARDENED_USERCOPY', 'HARDENED_USERCOPY_DEFAULT_ON',
                'DEBUG_INFO_BTF', 'SCHED_CLASS_EXT'):
     expected[driver] = 'y'
 for key, value in expected.items():
@@ -65,6 +67,16 @@ with tempfile.TemporaryDirectory() as tmp:
     merged = Path(tmp) / 'merged.dtb'
     subprocess.run(['fdtoverlay', '-i', dtb, '-o', merged, b / 'board.dtbo'], check=True)
     output('fdtget', merged, '/soc', 'lenovo,abl-dtbo-applied')
+    for remote, first, count, sid, mask in (
+            ('17300000', 3, 3, 0x1803, 0), ('5c00000', 1, 3, 0x541, 0),
+            ('8300000', 1, 8, 0x1001, 0x460)):
+        rpc = f'/soc/remoteproc@{remote}/glink-edge/fastrpc'
+        for i in range(count):
+            cb = f'{rpc}/compute-cb@{first + i}'
+            props = output('fdtget', '-p', merged, cb).split()
+            check('dma-coherent' in props and 'dma-noncoherent' not in props, cb)
+            mapping = output('fdtget', '-t', 'x', merged, cb, 'iommus').split()
+            check(mapping[1:] == [f'{sid + i:x}', f'{mask:x}'], cb)
     pmics = set(output('fdtget', '-l', merged, '/soc/spmi@c440000').split())
     check({f'pmic@{i}' for i in range(6)} <= pmics and
           not pmics.intersection({'pmic@a', 'pmic@b'}), 'Unexpected board PMICs')
