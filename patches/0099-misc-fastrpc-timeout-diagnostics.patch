@@ -1,0 +1,63 @@
+From 9e242a696abf75b9a33c45f84868074a49bc09b9 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sat, 2 Jan 2027 11:08:50 +0800
+Subject: [PATCH 99/99] misc: fastrpc: report timed out calls and failed
+ RELEASE with bounded logging
+
+Adapt the upstream timeout diagnostic to our completion
+path. Include the client and scalar, not DMA addresses or payload.
+Limit session exhaustion, timeout and release diagnostics.
+
+Original-author: Anandu Krishnan E <anandu.e@oss.qualcomm.com>
+Link: https://git.kernel.org/linus/28b1f55cba430c0a73e57bcff71cf1dabd511332
+
+Original-author: Vinayak Katoch <vinayak.katoch@oss.qualcomm.com>
+Link: https://git.kernel.org/linus/85f055e32e9fdb2059a281d2898666c442f839b7
+---
+ drivers/misc/fastrpc.c | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+index 478e2841e..b99b0f40f 100644
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -1664,6 +1664,10 @@ static int fastrpc_invoke_tracked(struct fastrpc_user *fl, u32 kernel,
+ 
+ wait:
+ 	err = fastrpc_wait_for_completion(ctx, kernel);
++	if (err == -ETIMEDOUT)
++		dev_warn_ratelimited(fl->sctx->dev,
++				     "RPC timeout client=%d ctx=%#llx handle=%#x sc=%#x\n",
++				     fl->client_id, ctx->ctxid, handle, sc);
+ 	if (!kernel && err == -ERESTARTSYS) {
+ 		guard(spinlock)(&fl->lock);
+ 		list_add_tail(&ctx->interrupted, &fl->interrupted);
+@@ -2061,8 +2065,14 @@ static int fastrpc_device_release(struct inode *inode, struct file *file)
+ 			if (fl->init_mem || READ_ONCE(fl->uncertain) ||
+ 			    !list_empty(&fl->mmaps) || !list_empty_careful(&fl->maps))
+ 				fastrpc_hold_closing_file(fl);
+-			if (!READ_ONCE(cctx->dead))
+-				fastrpc_release_current_dsp_process(fl);
++			if (!READ_ONCE(cctx->dead)) {
++				int err = fastrpc_release_current_dsp_process(fl);
++
++				if (err)
++					dev_warn_ratelimited(fl->sctx->dev,
++							     "RELEASE failed client=%d err=%d\n",
++							     fl->client_id, err);
++			}
+ 		}
+ 	}
+ 
+@@ -2108,7 +2118,7 @@ static int fastrpc_device_open(struct inode *inode, struct file *filp)
+ 
+ 	fl->sctx = fastrpc_session_alloc(fl);
+ 	if (!fl->sctx) {
+-		dev_err(&cctx->rpdev->dev, "No session available\n");
++		dev_err_ratelimited(&cctx->rpdev->dev, "No session available\n");
+ 		mutex_destroy(&fl->mutex);
+ 		kfree(fl);
+ 		fastrpc_channel_ctx_put(cctx);
+-- 
+2.43.0
+

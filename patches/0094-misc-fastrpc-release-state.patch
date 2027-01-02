@@ -1,0 +1,78 @@
+From 84072a5bacf4c0b783d7fa328f9eabd81e8b805f Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sat, 2 Jan 2027 11:08:50 +0800
+Subject: [PATCH 94/99] misc: fastrpc: skip RELEASE for local-only files and
+ serialize PD creation
+
+Local fix. A capability-only CDSP fd blocked for 10.128 seconds in
+release on TB-9707F. Track actual transport submission, including
+legacy invokes, instead of guessing from a zero PD id. Serialize
+initialization on domains without PDR as well. Reject a second bind
+before it can replace the live initialization buffer.
+---
+ drivers/misc/fastrpc.c | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+index f81d24193..19383b811 100644
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -418,6 +418,9 @@ struct fastrpc_user {
+ 	int client_id;
+ 	int pd;
+ 	bool is_secure_dev;
++	/* Sticky after a stateful request was accepted by the transport. */
++	bool needs_release;
++	bool initialized;
+ 	/* Flags poll mode state */
+ 	bool poll_mode;
+ 	/* Lock for lists */
+@@ -1414,6 +1417,9 @@ static int fastrpc_invoke_send(struct fastrpc_session_ctx *sctx,
+ 			fastrpc_finish_response(ctx, ret);
+ 	}
+ 
++	if (!ret && (!kernel || handle != FASTRPC_DSP_UTILITIES_HANDLE))
++		WRITE_ONCE(fl->needs_release, true);
++
+ 	return ret;
+ }
+ 
+@@ -1852,7 +1858,7 @@ static int fastrpc_device_release(struct inode *inode, struct file *file)
+ 	struct fastrpc_channel_ctx *cctx = fl->cctx;
+ 
+ 	scoped_guard(rwsem_read, &cctx->invoke_lock) {
+-		if (!READ_ONCE(cctx->dead))
++		if (!READ_ONCE(cctx->dead) && READ_ONCE(fl->needs_release))
+ 			fastrpc_release_current_dsp_process(fl);
+ 	}
+ 
+@@ -2467,8 +2473,6 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
+ 	guard(rwsem_read)(&cctx->invoke_lock);
+ 	if (READ_ONCE(cctx->dead))
+ 		return -EPIPE;
+-	if (!cctx->pdr)
+-		return fastrpc_do_ioctl(fl, cmd, arg);
+ 
+ 	switch (cmd) {
+ 	case FASTRPC_IOCTL_INIT_ATTACH:
+@@ -2483,6 +2487,9 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
+ 		ACQUIRE(rwsem_write_try, init)(&fl->binding);
+ 		if (ACQUIRE_ERR(rwsem_write_try, &init))
+ 			return -EBUSY;
++		/* ROOT_PD is zero and is not a reliable initialization flag. */
++		if (fl->initialized || fl->init_mem)
++			return -EALREADY;
+ 		old_service = fl->service;
+ 		old_generation = fl->generation;
+ 		old_pd = fl->pd;
+@@ -2494,6 +2501,7 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
+ 			fl->pd = old_pd;
+ 			return ret;
+ 		}
++		fl->initialized = true;
+ 		return cctx->dead || fastrpc_stale(fl) ? -EPIPE : 0;
+ 	}
+ 	default:
+-- 
+2.43.0
+

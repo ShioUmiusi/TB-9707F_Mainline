@@ -1,0 +1,156 @@
+From f33f36e065762bbb47d7da2afddc113ea1e3ae22 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sat, 2 Jan 2027 11:08:50 +0800
+Subject: [PATCH 97/99] misc: fastrpc: resume interrupted user invokes without
+ sending a second RPC
+
+Adapt upstream interrupted-call handling to the local IDR
+and freezable waits. Pin the task PID, own the argument vector, and
+match descriptors in addition to method and thread. The parked
+waiter and DSP response references have independent lifetimes.
+
+Original-author: Anandu Krishnan E <anandu.e@oss.qualcomm.com>
+Link: https://git.kernel.org/linus/28b1f55cba430c0a73e57bcff71cf1dabd511332
+---
+ drivers/misc/fastrpc.c | 61 +++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 60 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+index 5321a43bb..4cd65f46e 100644
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -280,6 +280,8 @@ struct fastrpc_pd_state {
+ struct fastrpc_invoke_ctx {
+ 	/* in fastrpc_ssr.ctxs while the DSP-response put waits for shutdown */
+ 	struct list_head ssr_node;
++	struct list_head interrupted;
++	struct pid *owner;
+ 	int nscalars;
+ 	int nbufs;
+ 	int retval;
+@@ -414,6 +416,7 @@ struct fastrpc_deferred_map {
+ 
+ struct fastrpc_user {
+ 	struct list_head closing;
++	struct list_head interrupted;
+ 	struct list_head deferred_maps;
+ 	struct list_head deferred_bufs;
+ 	bool uncertain;
+@@ -697,6 +700,8 @@ static void fastrpc_context_free(struct kref *ref)
+ 
+ 	fastrpc_buf_free(ctx->buf);
+ 
++	put_pid(ctx->owner);
++	kfree(ctx->args);
+ 	kfree(ctx->maps);
+ 	kfree(ctx->olaps);
+ 	kfree(ctx);
+@@ -801,7 +806,13 @@ static struct fastrpc_invoke_ctx *fastrpc_context_alloc(
+ 			kfree(ctx);
+ 			return ERR_PTR(-ENOMEM);
+ 		}
+-		ctx->args = args;
++		ctx->args = kmemdup_array(args, ctx->nscalars, sizeof(*args), GFP_KERNEL);
++		if (!ctx->args) {
++			kfree(ctx->olaps);
++			kfree(ctx->maps);
++			kfree(ctx);
++			return ERR_PTR(-ENOMEM);
++		}
+ 		fastrpc_get_buff_overlaps(ctx);
+ 	}
+ 
+@@ -813,6 +824,9 @@ static struct fastrpc_invoke_ctx *fastrpc_context_alloc(
+ 	ctx->sc = sc;
+ 	ctx->retval = -1;
+ 	ctx->pid = current->pid;
++	if (!kernel)
++		ctx->owner = get_pid(task_pid(current));
++	INIT_LIST_HEAD(&ctx->interrupted);
+ 	ctx->client_id = user->client_id;
+ 	ctx->cctx = cctx;
+ 	init_completion(&ctx->work);
+@@ -1513,6 +1527,31 @@ static int fastrpc_wait_for_completion(struct fastrpc_invoke_ctx *ctx,
+ 	return fastrpc_wait_for_response(ctx, kernel);
+ }
+ 
++/*
++ * Transfer the original waiter reference, never the IDR reference.
++ * A thread may issue another method after EINTR. Match the complete
++ * descriptor vector too, so we never copy responses to unrelated buffers.
++ */
++static struct fastrpc_invoke_ctx *
++fastrpc_resume(struct fastrpc_user *fl, u32 handle, u32 sc,
++	       const struct fastrpc_invoke_args *args)
++{
++	struct fastrpc_invoke_ctx *ctx;
++
++	guard(spinlock)(&fl->lock);
++	list_for_each_entry(ctx, &fl->interrupted, interrupted) {
++		if (ctx->owner != task_pid(current) || ctx->msg.handle != handle ||
++		    ctx->sc != sc)
++			continue;
++		if (ctx->nscalars &&
++		    memcmp(ctx->args, args, ctx->nscalars * sizeof(*args)))
++			continue;
++		list_del_init(&ctx->interrupted);
++		return ctx;
++	}
++	return NULL;
++}
++
+ static int fastrpc_invoke_tracked(struct fastrpc_user *fl, u32 kernel,
+ 				  u32 handle, u32 sc,
+ 				  struct fastrpc_invoke_args *args, bool *unknown)
+@@ -1533,6 +1572,12 @@ static int fastrpc_invoke_tracked(struct fastrpc_user *fl, u32 kernel,
+ 		return -EPERM;
+ 	}
+ 
++	if (!kernel) {
++		ctx = fastrpc_resume(fl, handle, sc, args);
++		if (ctx)
++			goto wait;
++	}
++
+ 	ctx = fastrpc_context_alloc(fl, kernel, sc, args);
+ 	if (IS_ERR(ctx))
+ 		return PTR_ERR(ctx);
+@@ -1555,7 +1600,13 @@ static int fastrpc_invoke_tracked(struct fastrpc_user *fl, u32 kernel,
+ 	if (handle > FASTRPC_MAX_STATIC_HANDLE && fl->pd == USER_PD && fl->poll_mode)
+ 		ctx->is_polled = true;
+ 
++wait:
+ 	err = fastrpc_wait_for_completion(ctx, kernel);
++	if (!kernel && err == -ERESTARTSYS) {
++		guard(spinlock)(&fl->lock);
++		list_add_tail(&ctx->interrupted, &fl->interrupted);
++		return err;
++	}
+ 	if (err || ctx->disconnected) {
+ 		if (unknown)
+ 			*unknown = true;
+@@ -1935,6 +1986,13 @@ static int fastrpc_device_release(struct inode *inode, struct file *file)
+ {
+ 	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
+ 	struct fastrpc_channel_ctx *cctx = fl->cctx;
++	struct fastrpc_invoke_ctx *ctx, *tmp;
++
++	/* No ioctl can resume a waiter after the last file reference. */
++	list_for_each_entry_safe(ctx, tmp, &fl->interrupted, interrupted) {
++		list_del_init(&ctx->interrupted);
++		fastrpc_context_put(ctx);
++	}
+ 
+ 	scoped_guard(rwsem_read, &cctx->invoke_lock) {
+ 		if (READ_ONCE(fl->needs_release)) {
+@@ -1979,6 +2037,7 @@ static int fastrpc_device_open(struct inode *inode, struct file *filp)
+ 	INIT_LIST_HEAD(&fl->maps);
+ 	INIT_LIST_HEAD(&fl->mmaps);
+ 	INIT_LIST_HEAD(&fl->closing);
++	INIT_LIST_HEAD(&fl->interrupted);
+ 	INIT_LIST_HEAD(&fl->deferred_maps);
+ 	INIT_LIST_HEAD(&fl->deferred_bufs);
+ 	fl->cctx = cctx;
+-- 
+2.43.0
+

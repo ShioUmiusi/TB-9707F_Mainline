@@ -1,0 +1,177 @@
+From 77735af7aa9d5ca25e7cbdea111855d3a51b0ccd Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sat, 2 Jan 2027 11:08:50 +0800
+Subject: [PATCH 96/99] misc: fastrpc: retire unanswered file requests after
+ confirmed RELEASE
+
+Adapt the upstream successful-RELEASE rule to the local
+sequence-checked IDR. A late ACK follows the same path. Do not free
+the session at close while an old request can still own its DMA.
+Use the existing shutdown notifier as the fallback fence.
+
+Original-author: Anandu Krishnan E <anandu.e@oss.qualcomm.com>
+Link: https://git.kernel.org/linus/28b1f55cba430c0a73e57bcff71cf1dabd511332
+
+Original-author: Anandu Krishnan E <anandu.e@oss.qualcomm.com>
+Link: https://git.kernel.org/linus/5cb8f2410bee3fe47bb152d0878cfce0ed716930
+---
+ drivers/misc/fastrpc.c | 73 ++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 70 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+index 12e1239f3..5321a43bb 100644
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -355,6 +355,7 @@ struct fastrpc_channel_ctx {
+ 	bool use_iommu_map;
+ 	/* subsystem restart state of the remote processor, see fastrpc_ssr */
+ 	struct fastrpc_ssr *ssr;
++	u64 ssr_epoch;
+ 	bool secure;
+ 	bool unsigned_support;
+ 	bool poll_mode_supported;
+@@ -380,9 +381,11 @@ struct fastrpc_ssr {
+ 	const char *name;
+ 	struct notifier_block nb;
+ 	void *notifier;
+-	/* Protects ctxs */
++	/* Protects ctxs, closing files and shutdown generation */
+ 	spinlock_t lock;
+ 	struct list_head ctxs;
++	struct list_head closing;
++	u64 epoch;
+ 	/* Protects the heap_* fields */
+ 	struct mutex heap_lock;
+ 	/* Remote heap of a removed channel, not returned to HLOS yet */
+@@ -410,6 +413,7 @@ struct fastrpc_deferred_map {
+ };
+ 
+ struct fastrpc_user {
++	struct list_head closing;
+ 	struct list_head deferred_maps;
+ 	struct list_head deferred_bufs;
+ 	bool uncertain;
+@@ -1885,14 +1889,61 @@ static int fastrpc_release_current_dsp_process(struct fastrpc_user *fl)
+ 				       sc, &args[0]);
+ }
+ 
++/*
++ * Keep the client ID and independent DMA objects until a positive
++ * RELEASE reply (even a late one), or AFTER_SHUTDOWN. Never transfer
++ * an old file to the next incarnation of the remote processor.
++ */
++static void fastrpc_hold_closing_file(struct fastrpc_user *fl)
++{
++	struct fastrpc_ssr *ssr = fl->cctx->ssr;
++
++	guard(spinlock_irqsave)(&ssr->lock);
++	if (ssr->epoch == fl->cctx->ssr_epoch) {
++		fastrpc_user_get(fl);
++		list_add_tail(&fl->closing, &ssr->closing);
++	}
++}
++
++/* The RELEASE context itself still pins fl throughout this callback. */
++static void fastrpc_complete_release(struct fastrpc_invoke_ctx *release)
++{
++	struct fastrpc_channel_ctx *cctx = release->cctx;
++	struct fastrpc_ssr *ssr = cctx->ssr;
++	struct fastrpc_user *fl = release->fl;
++	struct fastrpc_invoke_ctx *ctx;
++	int id = 0;
++
++	lockdep_assert_held(&cctx->lock);
++	/* Only retire requests from this file, not other users of the PD. */
++	while ((ctx = idr_get_next(&cctx->ctx_idr, &id))) {
++		if (ctx != release && ctx->fl == fl &&
++		    (ctx->msg.client_id || ctx->msg.handle != FASTRPC_DSP_UTILITIES_HANDLE))
++			fastrpc_finish_response(ctx, -EPIPE);
++		id++;
++	}
++
++	scoped_guard(spinlock, &ssr->lock) {
++		if (ssr->epoch != cctx->ssr_epoch || list_empty(&fl->closing))
++			return;
++		list_del_init(&fl->closing);
++	}
++	fastrpc_user_put(fl);
++}
++
+ static int fastrpc_device_release(struct inode *inode, struct file *file)
+ {
+ 	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
+ 	struct fastrpc_channel_ctx *cctx = fl->cctx;
+ 
+ 	scoped_guard(rwsem_read, &cctx->invoke_lock) {
+-		if (!READ_ONCE(cctx->dead) && READ_ONCE(fl->needs_release))
+-			fastrpc_release_current_dsp_process(fl);
++		if (READ_ONCE(fl->needs_release)) {
++			if (fl->init_mem || READ_ONCE(fl->uncertain) ||
++			    !list_empty(&fl->mmaps) || !list_empty_careful(&fl->maps))
++				fastrpc_hold_closing_file(fl);
++			if (!READ_ONCE(cctx->dead))
++				fastrpc_release_current_dsp_process(fl);
++		}
+ 	}
+ 
+ 	file->private_data = NULL;
+@@ -1927,6 +1978,7 @@ static int fastrpc_device_open(struct inode *inode, struct file *filp)
+ 	init_rwsem(&fl->binding);
+ 	INIT_LIST_HEAD(&fl->maps);
+ 	INIT_LIST_HEAD(&fl->mmaps);
++	INIT_LIST_HEAD(&fl->closing);
+ 	INIT_LIST_HEAD(&fl->deferred_maps);
+ 	INIT_LIST_HEAD(&fl->deferred_bufs);
+ 	fl->cctx = cctx;
+@@ -3080,12 +3132,21 @@ static void fastrpc_ssr_release(struct fastrpc_ssr *ssr)
+ 	struct fastrpc_invoke_ctx *ctx, *n;
+ 	unsigned long flags;
+ 	unsigned int count = 0;
++	struct fastrpc_user *fl, *tmp;
++	LIST_HEAD(closing);
+ 	LIST_HEAD(ctxs);
+ 
+ 	spin_lock_irqsave(&ssr->lock, flags);
++	ssr->epoch++;
++	list_splice_init(&ssr->closing, &closing);
+ 	list_splice_init(&ssr->ctxs, &ctxs);
+ 	spin_unlock_irqrestore(&ssr->lock, flags);
+ 
++	list_for_each_entry_safe(fl, tmp, &closing, closing) {
++		list_del_init(&fl->closing);
++		fastrpc_user_put(fl);
++	}
++
+ 	list_for_each_entry_safe(ctx, n, &ctxs, ssr_node) {
+ 		list_del_init(&ctx->ssr_node);
+ 		fastrpc_context_put(ctx);
+@@ -3140,6 +3201,7 @@ static struct fastrpc_ssr *fastrpc_ssr_get(struct rpmsg_device *rpdev,
+ 	}
+ 	spin_lock_init(&ssr->lock);
+ 	INIT_LIST_HEAD(&ssr->ctxs);
++	INIT_LIST_HEAD(&ssr->closing);
+ 	mutex_init(&ssr->heap_lock);
+ 	ssr->nb.notifier_call = fastrpc_ssr_notify;
+ 
+@@ -3246,6 +3308,8 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
+ 	data->poll_mode_supported = soc_data->poll_mode_supported ||
+ 		of_machine_get_match(fastrpc_poll_supported_machines);
+ 
++	scoped_guard(spinlock_irqsave, &data->ssr->lock)
++		data->ssr_epoch = data->ssr->epoch;
+ 	kref_init(&data->refcount);
+ 	atomic_set(&data->ctx_seq, 0);
+ 	spin_lock_init(&data->lock);
+@@ -3424,6 +3488,9 @@ static int fastrpc_rpmsg_callback(struct rpmsg_device *rpdev, void *data,
+ 		return 0;
+ 	}
+ 
++	if (!rsp->retval && ctx->msg.handle == FASTRPC_INIT_HANDLE &&
++	    ctx->sc == FASTRPC_SCALARS(FASTRPC_RMID_INIT_RELEASE, 1, 0))
++		fastrpc_complete_release(ctx);
+ 	fastrpc_finish_response(ctx, rsp->retval);
+ 	return 0;
+ }
+-- 
+2.43.0
+

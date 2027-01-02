@@ -1,0 +1,215 @@
+From a6c921aaa19be3a2b01ea84b785d9861c72db00c Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sat, 2 Jan 2027 11:08:50 +0800
+Subject: [PATCH 95/99] misc: fastrpc: retain independent DMA allocations on
+ ambiguous RPC completion
+
+Local fix. Passing a DMA address does not pin the underlying
+allocation by itself. Keep CREATE, MMAP and MEM_MAP backing storage
+on the file when the wait fails after submission. Do not publish a
+guessed remote address. Preserve synchronous rejection cleanup.
+---
+ drivers/misc/fastrpc.c | 84 +++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 71 insertions(+), 13 deletions(-)
+
+diff --git a/drivers/misc/fastrpc.c b/drivers/misc/fastrpc.c
+index 19383b811..12e1239f3 100644
+--- a/drivers/misc/fastrpc.c
++++ b/drivers/misc/fastrpc.c
+@@ -404,7 +404,15 @@ struct fastrpc_device {
+ 	bool secure;
+ };
+ 
++struct fastrpc_deferred_map {
++	struct list_head node;
++	struct fastrpc_map *map;
++};
++
+ struct fastrpc_user {
++	struct list_head deferred_maps;
++	struct list_head deferred_bufs;
++	bool uncertain;
+ 	struct rw_semaphore binding;
+ 	enum fastrpc_service service;
+ 	u64 generation;
+@@ -633,7 +641,14 @@ static void fastrpc_user_free(struct kref *ref)
+ 	struct fastrpc_user *fl = container_of(ref, struct fastrpc_user, refcount);
+ 	struct fastrpc_map *map, *m;
+ 	struct fastrpc_buf *buf, *b;
++	struct fastrpc_deferred_map *hold, *next;
+ 
++	list_for_each_entry_safe(hold, next, &fl->deferred_maps, node) {
++		list_del(&hold->node);
++		fastrpc_map_put(hold->map);
++		kfree(hold);
++	}
++	list_splice_init(&fl->deferred_bufs, &fl->mmaps);
+ 	fastrpc_buf_free(fl->init_mem);
+ 
+ 	list_for_each_entry_safe(map, m, &fl->maps, node)
+@@ -1494,13 +1509,15 @@ static int fastrpc_wait_for_completion(struct fastrpc_invoke_ctx *ctx,
+ 	return fastrpc_wait_for_response(ctx, kernel);
+ }
+ 
+-static int fastrpc_internal_invoke(struct fastrpc_user *fl,  u32 kernel,
+-				   u32 handle, u32 sc,
+-				   struct fastrpc_invoke_args *args)
++static int fastrpc_invoke_tracked(struct fastrpc_user *fl, u32 kernel,
++				  u32 handle, u32 sc,
++				  struct fastrpc_invoke_args *args, bool *unknown)
+ {
+ 	struct fastrpc_invoke_ctx *ctx = NULL;
+ 	int err = 0;
+ 
++	if (unknown)
++		*unknown = false;
+ 	if (!fl->sctx)
+ 		return -EINVAL;
+ 
+@@ -1535,9 +1552,13 @@ static int fastrpc_internal_invoke(struct fastrpc_user *fl,  u32 kernel,
+ 		ctx->is_polled = true;
+ 
+ 	err = fastrpc_wait_for_completion(ctx, kernel);
+-	if (err)
+-		goto bail;
+-	if (ctx->disconnected) {
++	if (err || ctx->disconnected) {
++		if (unknown)
++			*unknown = true;
++		if (kernel && handle == FASTRPC_INIT_HANDLE)
++			WRITE_ONCE(fl->uncertain, true);
++		if (err)
++			goto bail;
+ 		err = -EPIPE;
+ 		goto bail;
+ 	}
+@@ -1564,6 +1585,13 @@ static int fastrpc_internal_invoke(struct fastrpc_user *fl,  u32 kernel,
+ 	return err;
+ }
+ 
++static int fastrpc_internal_invoke(struct fastrpc_user *fl, u32 kernel,
++				   u32 handle, u32 sc,
++				   struct fastrpc_invoke_args *args)
++{
++	return fastrpc_invoke_tracked(fl, kernel, handle, sc, args, NULL);
++}
++
+ static bool is_session_rejected(struct fastrpc_user *fl, bool unsigned_pd_request)
+ {
+ 	/* Check if the device node is non-secure and channel is secure*/
+@@ -1716,7 +1744,7 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
+ 		u32 siglen;
+ 	} inbuf;
+ 	u32 sc;
+-	bool unsigned_module = false;
++	bool unsigned_module = false, unknown;
+ 
+ 	args = kzalloc_objs(*args, FASTRPC_CREATE_PROCESS_NARGS);
+ 	if (!args)
+@@ -1793,8 +1821,13 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
+ 	if (init.attrs)
+ 		sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_CREATE_ATTR, 4, 0);
+ 
+-	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE,
+-				      sc, args);
++	err = fastrpc_invoke_tracked(fl, true, FASTRPC_INIT_HANDLE,
++				     sc, args, &unknown);
++	if (unknown) {
++		/* The request contains the address of fl->init_mem. */
++		kfree(args);
++		return err;
++	}
+ 	if (err)
+ 		goto err_invoke;
+ 
+@@ -1894,6 +1927,8 @@ static int fastrpc_device_open(struct inode *inode, struct file *filp)
+ 	init_rwsem(&fl->binding);
+ 	INIT_LIST_HEAD(&fl->maps);
+ 	INIT_LIST_HEAD(&fl->mmaps);
++	INIT_LIST_HEAD(&fl->deferred_maps);
++	INIT_LIST_HEAD(&fl->deferred_bufs);
+ 	fl->cctx = cctx;
+ 	fl->is_secure_dev = fdevice->secure;
+ 
+@@ -2199,6 +2234,7 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+ 	struct fastrpc_phy_page pages;
+ 	struct fastrpc_req_mmap req;
+ 	struct device *dev = fl->sctx->dev;
++	bool unknown;
+ 	int err;
+ 	u32 sc;
+ 
+@@ -2241,8 +2277,14 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+ 	args[2].length = sizeof(rsp_msg);
+ 
+ 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_MMAP, 2, 1);
+-	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE, sc,
+-				      &args[0]);
++	err = fastrpc_invoke_tracked(fl, true, FASTRPC_INIT_HANDLE, sc,
++				     args, &unknown);
++	if (unknown) {
++		/* No valid remote address for MUNMAP until the reply. */
++		guard(spinlock)(&fl->lock);
++		list_add_tail(&buf->node, &fl->deferred_bufs);
++		return err;
++	}
+ 	if (err) {
+ 		dev_err(dev, "mmap error (len 0x%08llx)\n", buf->size);
+ 		fastrpc_buf_free(buf);
+@@ -2342,12 +2384,19 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
+ 	struct fastrpc_mem_map req;
+ 	struct device *dev = fl->sctx->dev;
+ 	struct fastrpc_map *map = NULL;
++	struct fastrpc_deferred_map *hold __free(kfree) = NULL;
++	bool unknown;
+ 	int err;
+ 	u32 sc;
+ 
+ 	if (copy_from_user(&req, argp, sizeof(req)))
+ 		return -EFAULT;
+ 
++	/* Reserve failure bookkeeping before exposing the IOVA. */
++	hold = kmalloc_obj(*hold);
++	if (!hold)
++		return -ENOMEM;
++
+ 	/* create SMMU mapping */
+ 	err = fastrpc_map_create(fl, req.fd, req.length, 0, &map);
+ 	if (err) {
+@@ -2380,7 +2429,14 @@ static int fastrpc_req_mem_map(struct fastrpc_user *fl, char __user *argp)
+ 	args[3].length = sizeof(rsp_msg);
+ 
+ 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_MEM_MAP, 3, 1);
+-	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE, sc, &args[0]);
++	err = fastrpc_invoke_tracked(fl, true, FASTRPC_INIT_HANDLE, sc, args, &unknown);
++	if (unknown) {
++		guard(spinlock)(&fl->lock);
++		hold->map = map;
++		list_add_tail(&hold->node, &fl->deferred_maps);
++		hold = NULL;
++		return err;
++	}
+ 	if (err) {
+ 		dev_err(dev, "mem mmap error, fd %d, vaddr %llx, size %lld\n",
+ 			req.fd, req.vaddrin, map->len);
+@@ -2488,7 +2544,7 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
+ 		if (ACQUIRE_ERR(rwsem_write_try, &init))
+ 			return -EBUSY;
+ 		/* ROOT_PD is zero and is not a reliable initialization flag. */
+-		if (fl->initialized || fl->init_mem)
++		if (fl->initialized || fl->init_mem || READ_ONCE(fl->uncertain))
+ 			return -EALREADY;
+ 		old_service = fl->service;
+ 		old_generation = fl->generation;
+@@ -2496,6 +2552,8 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
+ 		ret = fastrpc_do_ioctl(fl, cmd, arg);
+ 		guard(spinlock_irqsave)(&cctx->lock);
+ 		if (ret) {
++			if (READ_ONCE(fl->uncertain))
++				return ret;
+ 			fl->service = old_service;
+ 			fl->generation = old_generation;
+ 			fl->pd = old_pd;
+-- 
+2.43.0
+
