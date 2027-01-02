@@ -22,8 +22,17 @@ def output(*args):
 
 patches = sorted((root / 'patches').glob('*.patch'))
 check([int(p.name[:4]) for p in patches] ==
-      [i for i in range(1, 114) if i not in (4, 15, 19)], 'Unexpected series')
+      [i for i in range(1, 116) if i not in (4, 15, 19)], 'Unexpected series')
 by_id = {int(p.name[:4]): p for p in patches}
+for number, marker in ((114, 'iris_can_reuse_input_buffers'),
+                       (115, 'iris_vdec_restart_session')):
+    body = by_id[number].read_text()
+    check(marker in body and 'media: iris:' in body and
+          'Original-author: shuuri-labs' in body and
+          'Original-author: Dmitry Baryshkov' in body and
+          '1087-media-iris-' in body and '1088-media-iris-' in body and
+          'https://lore.kernel.org/r/20261218-iris-gen1-' in body and
+          'Signed-off-by:' not in body, by_id[number].name)
 check(hashlib.sha256(by_id[100].read_bytes()).hexdigest() ==
       '34046f475080b08ef770e94aaee86943e8d5e588242e0e4066e91a06a3d11046',
       'RPMh patch differs from upstream d979b7807189')

@@ -1,0 +1,159 @@
+From 052624928ed4df9a5df0c9105e53da427f742e29 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sun, 3 Jan 2027 02:46:42 +0800
+Subject: [PATCH] media: iris: recycle Gen1 decoder scratch allocations at
+ first IPSC
+
+Release and register again after successful firmware
+acknowledgement without reallocating a sufficient BIN and SCRATCH_1
+pair. Keep the replacement path for growth and DRC.
+
+Behavior reference only, no vendor code copied: Qualcomm SM8250 BSP,
+Xiaomi_Kernel_OpenSource alioth-r-oss techpack/video/msm/vidc/
+msm_vidc_common.c scratch_buf_sufficient and reuse_internal_buffers.
+
+Local Y700 follow-up by ShioUmiusi to the adaptations of pocknix-os
+1087 and 1088. Credits below identify the original patches and the
+held-buffer checks in the base, not authors of this new implementation.
+Original-author: shuuri-labs <61762328+shuuri-labs@users.noreply.github.com>
+Original-author: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Link: https://github.com/shuuri-labs/pocknix-os/blob/97ee6429d6e68f82d10309aeae390b9d2fa4a220/kernel/common/patches/1087-media-iris-release-gen1-input-internal-buffers-when-stopping-before-decode.patch
+Link: https://lore.kernel.org/r/20261218-iris-gen1-fixes-v2-1-5eaaf1d8b652@oss.qualcomm.com
+Link: https://github.com/shuuri-labs/pocknix-os/blob/97ee6429d6e68f82d10309aeae390b9d2fa4a220/kernel/common/patches/1088-media-iris-defer-gen1-capture-setup-until-the-sequence-is-known.patch
+---
+ .../media/platform/qcom/iris/iris_buffer.c    | 54 +++++++++++++++++++
+ .../platform/qcom/iris/iris_hfi_common.h      |  1 +
+ .../qcom/iris/iris_hfi_gen1_command.c         | 25 ++++++---
+ 3 files changed, 74 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_buffer.c b/drivers/media/platform/qcom/iris/iris_buffer.c
+index 6b41badc2..e17eafb2a 100644
+--- a/drivers/media/platform/qcom/iris/iris_buffer.c
++++ b/drivers/media/platform/qcom/iris/iris_buffer.c
+@@ -778,12 +778,66 @@ int iris_alloc_and_queue_persist_bufs(struct iris_inst *inst, enum iris_buffer_t
+ 	return 0;
+ }
+ 
++/* Only recycle a complete, firmware-owned Gen1 scratch set at first IPSC. */
++static bool iris_can_reuse_input_buffers(struct iris_inst *inst)
++{
++	const u32 *types;
++	u32 count, i;
++
++	if (!inst->hfi_session_ops->session_unset_buf || inst->domain != DECODER ||
++	    !(inst->sub_state & IRIS_INST_SUB_FIRST_IPSC) ||
++	    (inst->sub_state & IRIS_INST_SUB_DRC))
++		return false;
++
++	iris_get_int_buf_tbl(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE, &types, &count);
++	for (i = 0; i < count; i++) {
++		struct iris_buffers *buffers = &inst->buffers[types[i]];
++		struct iris_buffer *buf;
++
++		if ((types[i] != BUF_BIN && types[i] != BUF_SCRATCH_1) ||
++		    !buffers->size || buffers->min_count != 1 ||
++		    !list_is_singular(&buffers->list))
++			return false;
++
++		buf = list_first_entry(&buffers->list, struct iris_buffer, list);
++		if (buf->attr != BUF_ATTR_QUEUED || buf->buffer_size < buffers->size)
++			return false;
++	}
++
++	return count == 2;
++}
++
++static int iris_reuse_input_buffers(struct iris_inst *inst)
++{
++	const u32 *types;
++	u32 count, i;
++	int ret;
++
++	iris_get_int_buf_tbl(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE, &types, &count);
++	for (i = 0; i < count; i++) {
++		struct iris_buffers *buffers = &inst->buffers[types[i]];
++		struct iris_buffer *buf;
++
++		buf = list_first_entry(&buffers->list, struct iris_buffer, list);
++		buf->attr |= BUF_ATTR_PENDING_RELEASE;
++		ret = inst->hfi_session_ops->session_unset_buf(inst, buf);
++		if (ret)
++			return ret;
++	}
++
++	/* Retain the allocation size for both SET_BUFFERS and dma_free_attrs. */
++	return iris_queue_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
++}
++
+ int iris_alloc_and_queue_input_int_bufs(struct iris_inst *inst)
+ {
+ 	int ret;
+ 
+ 	iris_get_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+ 
++	if (iris_can_reuse_input_buffers(inst))
++		return iris_reuse_input_buffers(inst);
++
+ 	ret = iris_release_input_internal_buffers(inst);
+ 	if (ret)
+ 		return ret;
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_common.h b/drivers/media/platform/qcom/iris/iris_hfi_common.h
+index a27447eb2..d2e1dffc2 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_common.h
++++ b/drivers/media/platform/qcom/iris/iris_hfi_common.h
+@@ -125,6 +125,7 @@ struct iris_hfi_session_ops {
+ 	int (*session_start)(struct iris_inst *inst, u32 plane);
+ 	int (*session_queue_buf)(struct iris_inst *inst, struct iris_buffer *buffer);
+ 	int (*session_release_buf)(struct iris_inst *inst, struct iris_buffer *buffer);
++	int (*session_unset_buf)(struct iris_inst *inst, struct iris_buffer *buffer);
+ 	int (*session_pause)(struct iris_inst *inst, u32 plane);
+ 	int (*session_resume_drc)(struct iris_inst *inst, u32 plane);
+ 	int (*session_stop)(struct iris_inst *inst, u32 plane);
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index b0d493041..448a18920 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -453,16 +453,28 @@ static int iris_hfi_gen1_session_unset_buffers(struct iris_inst *inst, struct ir
+ 	pkt->response_req = true;
+ 	pkt->buffer_type = buffer_type;
+ 
++	reinit_completion(&inst->completion);
+ 	ret = iris_hfi_queue_cmd_write(inst->core, pkt, pkt->shdr.hdr.size);
++	kfree(pkt);
+ 	if (ret)
+-		goto exit;
++		return ret;
+ 
+ 	ret = iris_wait_for_session_response(inst, false);
+-	if (!ret)
+-		iris_destroy_internal_buffer(inst, buf);
++	if (ret || inst->state == IRIS_INST_ERROR)
++		return ret ?: -EIO;
+ 
+-exit:
+-	kfree(pkt);
++	/* RELEASE_BUFFERS completed. The allocation belongs to the host. */
++	buf->attr = 0;
++	return 0;
++}
++
++static int iris_hfi_gen1_release_buf(struct iris_inst *inst, struct iris_buffer *buf)
++{
++	int ret;
++
++	ret = iris_hfi_gen1_session_unset_buffers(inst, buf);
++	if (!ret && buf->type != BUF_INPUT)
++		iris_destroy_internal_buffer(inst, buf);
+ 
+ 	return ret;
+ }
+@@ -1246,7 +1258,8 @@ static const struct iris_hfi_session_ops iris_hfi_gen1_session_ops = {
+ 	.session_set_property = iris_hfi_gen1_session_set_property,
+ 	.session_start = iris_hfi_gen1_session_start,
+ 	.session_queue_buf = iris_hfi_gen1_session_queue_buffer,
+-	.session_release_buf = iris_hfi_gen1_session_unset_buffers,
++	.session_release_buf = iris_hfi_gen1_release_buf,
++	.session_unset_buf = iris_hfi_gen1_session_unset_buffers,
+ 	.session_resume_drc = iris_hfi_gen1_session_continue,
+ 	.session_stop = iris_hfi_gen1_session_stop,
+ 	.session_drain = iris_hfi_gen1_session_drain,

@@ -1,0 +1,131 @@
+From 8d239c820f09cfaf862f20a7d2b56842f1539f49 Mon Sep 17 00:00:00 2001
+From: ShioUmiusi <i@seaslug.moe>
+Date: Sun, 3 Jan 2027 02:46:43 +0800
+Subject: [PATCH] media: iris: renew the Gen1 decoder session on full restart
+
+An identical keyframe after stopping both queues on
+the same fd did not elicit another SOURCE_CHANGE. Reopen the HFI
+session on demand and wait for a fresh sequence. Leave capture-only
+restarts alone.
+
+Local Y700 follow-up by ShioUmiusi to the adaptations of pocknix-os
+1087 and 1088. Credits below identify the original patches and the
+held-buffer checks in the base, not authors of this new implementation.
+Original-author: shuuri-labs <61762328+shuuri-labs@users.noreply.github.com>
+Original-author: Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
+Link: https://github.com/shuuri-labs/pocknix-os/blob/97ee6429d6e68f82d10309aeae390b9d2fa4a220/kernel/common/patches/1087-media-iris-release-gen1-input-internal-buffers-when-stopping-before-decode.patch
+Link: https://lore.kernel.org/r/20261218-iris-gen1-fixes-v2-1-5eaaf1d8b652@oss.qualcomm.com
+Link: https://github.com/shuuri-labs/pocknix-os/blob/97ee6429d6e68f82d10309aeae390b9d2fa4a220/kernel/common/patches/1088-media-iris-defer-gen1-capture-setup-until-the-sequence-is-known.patch
+---
+ .../qcom/iris/iris_hfi_gen1_command.c         |  2 +
+ .../media/platform/qcom/iris/iris_instance.h  |  2 +
+ drivers/media/platform/qcom/iris/iris_vdec.c  | 52 +++++++++++++++++++
+ 3 files changed, 56 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index 448a18920..eac7d6129 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -238,6 +238,8 @@ static int iris_hfi_gen1_session_stop(struct iris_inst *inst, u32 plane)
+ 				ret = -EIO;
+ 			if (!ret)
+ 				ret = iris_release_input_internal_buffers(inst);
++			if (!ret)
++				inst->restart_session = true;
+ 
+ 			iris_inst_change_sub_state(inst, IRIS_INST_SUB_LOAD_RESOURCES, 0);
+ 
+diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/platform/qcom/iris/iris_instance.h
+index 9c759abca..f202a258e 100644
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -68,6 +68,7 @@ enum iris_fmt_type_cap {
+  * @metadata_idx: index for metadata buffer
+  * @codec: codec type
+  * @last_buffer_dequeued: a flag to indicate that last buffer is sent by driver
++ * @restart_session: Gen1 decoder stopped and released resources on both ports
+  * @seq_seen: firmware has reported the sequence since input streaming started
+  * @capture_deferred: capture is streaming but not yet set up in firmware
+  * @deferred_capture_work: sets up a deferred capture once the sequence is known
+@@ -118,6 +119,7 @@ struct iris_inst {
+ 	u32				metadata_idx;
+ 	u32				codec;
+ 	bool				last_buffer_dequeued;
++	bool				restart_session;
+ 	bool				seq_seen;
+ 	bool				capture_deferred;
+ 	struct work_struct		deferred_capture_work;
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index c7edf17e1..505a5fd3a 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -11,6 +11,7 @@
+ #include "iris_ctrls.h"
+ #include "iris_instance.h"
+ #include "iris_power.h"
++#include "iris_utils.h"
+ #include "iris_vb2.h"
+ #include "iris_vdec.h"
+ #include "iris_vpu_buffer.h"
+@@ -421,10 +422,61 @@ void iris_vdec_src_change(struct iris_inst *inst)
+ 	v4l2_event_queue_fh(&inst->fh, &event);
+ }
+ 
++/*
++ * STOP/RELEASE_RESOURCES need not make Gen1 report the same sequence
++ * again. Start a new parser only on a full restart, never on a capture
++ * pause. Keep the vb2 queues and any early CAPTURE request intact.
++ */
++static int iris_vdec_restart_session(struct iris_inst *inst)
++{
++	const struct iris_hfi_session_ops *ops = inst->hfi_session_ops;
++	int ret;
++
++	if (inst->state != IRIS_INST_INIT || inst->flush_responses_pending ||
++	    (inst->sub_state & IRIS_INST_SUB_LOAD_RESOURCES))
++		return -EBUSY;
++
++	reinit_completion(&inst->completion);
++	ret = ops->session_close(inst);
++	if (ret)
++		return ret;
++
++	ret = iris_wait_for_session_response(inst, false);
++	if (ret || inst->state == IRIS_INST_ERROR)
++		return ret ?: -EIO;
++
++	/* SESSION_END fences the remaining DPB and persistent mappings. */
++	ret = iris_inst_change_state(inst, IRIS_INST_DEINIT);
++	if (ret)
++		return ret;
++
++	iris_destroy_all_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
++	iris_destroy_all_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
++	inst->sub_state = 0;
++	inst->fw_min_count = 0;
++	inst->metadata_idx = 0;
++	memset(inst->tss, 0, sizeof(inst->tss));
++	inst->seq_seen = false;
++	v4l2_m2m_clear_state(inst->m2m_ctx);
++
++	ret = ops->session_open(inst);
++	if (ret || inst->state == IRIS_INST_ERROR)
++		return ret ?: -EIO;
++
++	inst->restart_session = false;
++	return iris_inst_change_state(inst, IRIS_INST_INIT);
++}
++
+ int iris_vdec_streamon_input(struct iris_inst *inst)
+ {
+ 	int ret;
+ 
++	if (inst->restart_session) {
++		ret = iris_vdec_restart_session(inst);
++		if (ret)
++			return ret;
++	}
++
+ 	if (inst->state == IRIS_INST_INIT)
+ 		inst->seq_seen = false;
+ 
