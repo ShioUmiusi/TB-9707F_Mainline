@@ -77,6 +77,11 @@ with tempfile.TemporaryDirectory() as tmp:
             check('dma-coherent' in props and 'dma-noncoherent' not in props, cb)
             mapping = output('fdtget', '-t', 'x', merged, cb, 'iommus').split()
             check(mapping[1:] == [f'{sid + i:x}', f'{mask:x}'], cb)
+    log = '/reserved-memory/memory@80880000'
+    check(output('fdtget', '-t', 'x', merged, log, 'reg') == '0 80880000 0 14000',
+          'Unexpected XBL log range')
+    check(set(output('fdtget', '-p', merged, log).split()) == {'reg', 'no-map'},
+          'Unexpected XBL log properties')
     pmics = set(output('fdtget', '-l', merged, '/soc/spmi@c440000').split())
     check({f'pmic@{i}' for i in range(6)} <= pmics and
           not pmics.intersection({'pmic@a', 'pmic@b'}), 'Unexpected board PMICs')

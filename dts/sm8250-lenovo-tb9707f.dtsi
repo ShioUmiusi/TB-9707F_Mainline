@@ -269,6 +269,16 @@
 			no-map;
 		};
 
+		/*
+		 * Lenovo ZUI reserves 80 KiB including the 64 KiB XBL log.
+		 * Adapted from rofikkerneldev <rofikcoga@gmail.com> for LG timelm.
+		 * https://lore.kernel.org/r/20261117123946.668557-4-rofikcoga@gmail.com/
+		 */
+		memory@80880000 {
+			reg = <0x0 0x80880000 0x0 0x14000>;
+			no-map;
+		};
+
 		slpi_mem: slpi@88c00000 {
 			reg = <0x0 0x88c00000 0x0 0x1500000>;
 			no-map;
