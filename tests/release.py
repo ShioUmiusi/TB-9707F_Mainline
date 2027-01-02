@@ -1,5 +1,6 @@
 """Check the tracked payload and, optionally, a built board profile."""
 from pathlib import Path
+import hashlib
 import re
 import subprocess
 import sys
@@ -21,8 +22,13 @@ def output(*args):
 
 patches = sorted((root / 'patches').glob('*.patch'))
 check([int(p.name[:4]) for p in patches] ==
-      [i for i in range(1, 100) if i not in (4, 15, 19)], 'Unexpected series')
-for index, patch in enumerate(patches[-6:], 1):
+      [i for i in range(1, 101) if i not in (4, 15, 19)], 'Unexpected series')
+by_id = {int(p.name[:4]): p for p in patches}
+check(hashlib.sha256(by_id[100].read_bytes()).hexdigest() ==
+      '34046f475080b08ef770e94aaee86943e8d5e588242e0e4066e91a06a3d11046',
+      'RPMh patch differs from upstream d979b7807189')
+for index, number in enumerate(range(94, 100), 1):
+    patch = by_id[number]
     body = patch.read_text()
     check(patch.name.startswith(f'{93 + index:04d}-misc-fastrpc-'), patch.name)
     if index >= 3:
