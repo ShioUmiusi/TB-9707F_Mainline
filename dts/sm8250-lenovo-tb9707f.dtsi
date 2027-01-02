@@ -299,6 +299,27 @@
 &adsp {
 	firmware-name = "qcom/sm8250/adsp.mbn";
 	status = "okay";
+
+	glink-edge {
+		fastrpc {
+			/*
+			 * Match the three coherent ADSP banks in the Lenovo DT.
+			 * Adapted from Xilin Wu <sophon@radxa.com> for SC8280XP:
+			 * https://lore.kernel.org/r/20260909-sc8280xp-fastrpc-dma-coherent-v3-1-d38184e8cf9d@radxa.com/
+			 */
+			compute-cb@3 {
+				dma-coherent;
+			};
+
+			compute-cb@4 {
+				dma-coherent;
+			};
+
+			compute-cb@5 {
+				dma-coherent;
+			};
+		};
+	};
 };
 
 &apps_rsc {
@@ -1069,6 +1090,27 @@
 &slpi {
 	firmware-name = "qcom/sm8250/slpi.mbn";
 	status = "okay";
+
+	glink-edge {
+		fastrpc {
+			/*
+			 * Match the three coherent SLPI banks in the Lenovo DT.
+			 * Adapted from Xilin Wu <sophon@radxa.com> for SC8280XP:
+			 * https://lore.kernel.org/r/20260909-sc8280xp-fastrpc-dma-coherent-v3-1-d38184e8cf9d@radxa.com/
+			 */
+			compute-cb@1 {
+				dma-coherent;
+			};
+
+			compute-cb@2 {
+				dma-coherent;
+			};
+
+			compute-cb@3 {
+				dma-coherent;
+			};
+		};
+	};
 };
 
 &tlmm {	bt_en_state: bt-default-state {
